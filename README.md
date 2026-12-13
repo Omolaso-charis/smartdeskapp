@@ -2,12 +2,18 @@
 
 **Your smart assistant for the day-to-day.** Book, block, plan and post, in one chat.
 
-An installable web app (PWA) demo with two modes, chosen on first launch and switchable anytime:
+An installable web app (PWA) demo. Spaces (Personal, Business, Work) can be switched on or off in Settings. Busy time in one space shows as busy in the others.
 
-- **Business mode** (sample: Bloom Hair Studio): customer bookings, booking page, supplier and content events, business posts.
-- **Personal mode** (sample: Tolu): events, focus time, personal tasks and personal posts. No booking page or customer fields.
+## What it does
 
-Each mode keeps its own calendar, tasks and posts on the device.
+- **Ask SmartDesk** (chat): say what you need in plain words. It shows a plan first, and nothing changes until you tap Confirm. It can also take voice input where the browser supports it.
+- **Calendar**: book time, block time, and add repeating items (daily or weekly, on chosen weekdays). Editing or deleting a repeating item lets you pick This one, This and future, or All.
+- **To-dos**: grouped by space, then by due date (Overdue, Today, Tomorrow, Later, No date). Monthly to-dos roll to the next date when ticked off, and bill reminders can alert you a set number of days before.
+- **Reminders**: shown on screen and spoken aloud. They fire only while the app is open.
+- **Sections**: one-off or recurring checklists.
+- **Posts** (Personal and Business): drafts and schedules for previews. Nothing is sent to real accounts.
+- **Recently deleted**: items are kept for 7 days and can be restored.
+- **Calendar file**: Settings → Export to calendar makes an .ics file. Open it on your phone to add the items and their reminders to your calendar. This is how alerts reach you when the app is closed.
 
 ## Files
 
@@ -16,56 +22,32 @@ Each mode keeps its own calendar, tasks and posts on the device.
 | `index.html` | The whole app (screens, styles and logic) |
 | `manifest.json` | App name, colours and icons, so phones can install it |
 | `sw.js` | Service worker: lets the app open offline after the first visit |
-| `favicon.svg`, `favicon-32.png`, `icon-*.png` | SmartDesk logo (white desk and coral spark on teal) as browser and home-screen icons |
+| `favicon.svg`, `favicon-32.png`, `icon-*.png` | SmartDesk logo as browser and home-screen icons |
 
-## Put it online (choose one)
+## Put it online
 
 The app must be served over **HTTPS** for installing and offline use to work.
 
-### Option A: Netlify Drop (easiest, about 2 minutes)
-1. Unzip `smartdesk-app.zip`.
+### Option A: Netlify Drop (easiest)
+1. Unzip the file.
 2. Go to https://app.netlify.com/drop and sign in (free).
 3. Drag the **`smartdesk-pwa` folder** onto the page.
-4. Netlify gives you a link like `https://random-name.netlify.app`. Rename it in Site settings if you like.
+4. Netlify gives you a link like `https://random-name.netlify.app`.
 
 ### Option B: GitHub Pages
-1. Unzip the file and open a terminal in the `smartdesk-pwa` folder.
-2. Run:
-   ```
-   git init
-   git add .
-   git commit -m "SmartDesk demo app"
-   git branch -M main
-   git remote add origin https://github.com/Omolaso-charis/SmartDesk.git
-   git pull --rebase origin main   # only if the repo already has files
-   git push -u origin main
-   ```
-3. On GitHub: Settings → Pages → Source: "Deploy from a branch" → Branch `main`, folder `/ (root)` → Save.
-4. After a minute, open `https://omolaso-charis.github.io/SmartDesk/`.
+1. Put the `smartdesk-pwa` folder contents in a GitHub repository.
+2. On GitHub: Settings → Pages → Source: "Deploy from a branch" → Branch `main`, folder `/ (root)` → Save.
+3. After a minute, open the Pages address shown.
 
 ## Install on a phone
 
-**iPhone (Safari)**
-1. Open the link in Safari (not Chrome).
-2. Tap the Share button, then **Add to Home Screen**, then **Add**.
-3. Open SmartDesk from the home screen. It opens full screen with no browser bars.
+**iPhone (Safari):** open the link in Safari, tap Share, then **Add to Home Screen**.
 
-**Android (Chrome)**
-1. Open the link in Chrome.
-2. Tap the ⋮ menu, then **Install app** (or **Add to Home screen**).
-3. Open SmartDesk from the home screen or app drawer.
+**Android (Chrome):** open the link, tap the ⋮ menu, then **Install app**.
 
-**Laptop (Chrome or Edge)**
-1. Open the link.
-2. Click the install icon at the right of the address bar, then **Install**.
+**Laptop (Chrome or Edge):** open the link and click the install icon in the address bar.
 
-## Good to know
-- **Switching modes.** Tap the mode pill on the home card, or go to Settings → Mode.
-- **Data stays on the device.** Each phone keeps its own sample data for each mode. Use Settings → Reset demo data before presenting.
-- **Assistant.** Live AI only works when the app is opened through the Claude artifact link. The installed app uses the built-in offline assistant, which handles the suggestion buttons in the chat:
-  - Business: "Block Friday morning for admin", "Book a silk press for Funmi on Wednesday at 2pm", "Draft an Instagram post about our new colour treatment", "Remind me to reorder shampoo".
-  - Personal: "Block 2pm tomorrow for focus time", "Add lunch with Bisi on Friday at 1pm", "Draft an Instagram post about my weekend", "Remind me to call my mum".
-- **First screen again.** Go to Settings → Show welcome screen. The first screen then also shows the next time the app opens. Your data in both modes is kept.
-- **Previews.** Calendar sync and social posting are simulated and do not connect to real accounts.
-- **Updating.** Replace the files on your host. Users get the update the next time they open the app online.
-- **App stores.** Publishing to the App Store or Google Play needs developer accounts and a wrapper such as PWABuilder or Capacitor.
+## Notes
+
+- All data is saved on the device only. Settings → Reset demo data clears it.
+- Live AI replies work only inside the Claude viewer. Elsewhere the assistant uses its built-in rules (marked "Offline mode").
