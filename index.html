@@ -231,7 +231,7 @@ const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov
 const WDAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 const nowHHMM = () => { const d = new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); };
 const greetWord = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
-const BIZ = 'Bloom Hair Studio';
+let BIZ = lsJSON('smartdesk-biz') || 'My business';
 const isIso = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s||'')) && !isNaN(new Date(s+'T00:00:00Z'));
 function addDays(iso, n){ const d = new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
 function wIdx(iso){ return (new Date(iso+'T00:00:00Z').getUTCDay()+6)%7; }
@@ -273,6 +273,7 @@ const ICONS = {
   image:'<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
   refresh:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
   send:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  chat:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
   store:'<path d="M3 9l2-5h14l2 5"/><path d="M4 9v11h16V9"/><path d="M3 9h18"/><path d="M9 20v-6h6v6"/>',
   user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   briefcase:'<rect x="3" y="7" width="18" height="13" rx="3"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
@@ -425,11 +426,12 @@ const dueText = t => t.day ? `${dName(t.day).slice(0,3)} ${dNum(t.day)} ${mon(t.
 let lastBin = null;
 function toastUndo(msg, binId){
   const el = $('#toast');
-  el.innerHTML = `<span>${esc(msg)}</span><button data-act="restore" data-id="${binId}" aria-label="Undo">Undo</button>`;
-  el.classList.add('show');
+  el.innerHTML = `<span>${esc(msg)}</span><button data-act="restore" data-id="${binId}" aria-label="Undo">Undo</button><button class="x" data-act="toast-close" aria-label="Close">${I('x',16)}</button>`;
+  el.classList.add('show','undo');
   clearTimeout(toastT);
-  toastT = setTimeout(() => el.classList.remove('show'), 10000);
+  toastT = setTimeout(hideUndo, 8000);
 }
+function hideUndo(){ const el = $('#toast'); el.classList.remove('show','undo'); clearTimeout(toastT); }
 const KFIRED = 'smartdesk-fired';
 /* Next date (from a given day) that falls on day-of-month dom */
 function nextDue(dom, from){ let d = from; for (let i = 0; i < 62; i++){ if (+d.slice(8,10) === dom) return d; d = addDays(d, 1); } return from; }
@@ -475,12 +477,11 @@ function restoreBin(id){
   render(); toast('Restored');
 }
 function remindCard(){
-  const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
-  const note = perm === 'granted' ? 'Reminders show on screen, are spoken aloud, and also appear as phone notifications while the app is open.'
-    : perm === 'denied' ? 'Notifications are blocked in your browser settings. Reminders still show and are spoken while the app is open.'
-    : perm === 'unsupported' ? 'Reminders show on screen and are spoken aloud while the app is open.'
-    : 'Reminders show on screen and are spoken aloud while the app is open. Allow notifications so they can also reach you on the phone.';
-  return `<div class="card"><h3>Reminders</h3><p class="muted" style="margin:6px 0 10px">${note}</p>${perm === 'default' ? '<button class="btn sm press" data-act="allow-notify">Allow notifications</button>' : ''}</div>`;
+  if (!('Notification' in window)) return '';
+  const perm = Notification.permission;
+  if (perm === 'granted') return `<div class="card"><h3>Notifications</h3><p class="muted" style="margin:6px 0 0">Notifications are on. Reminders also appear as pop-ups while the app is open.</p></div>`;
+  if (perm === 'denied') return `<div class="card"><h3>Notifications</h3><p class="muted" style="margin:6px 0 0">Notifications are blocked. Turn them on in your browser or phone settings to get reminder pop-ups.</p></div>`;
+  return `<div class="card"><h3>Allow notifications</h3><p class="muted" style="margin:6px 0 10px">Get reminders as pop-ups while the app is open.</p><button class="btn sm press" data-act="allow-notify">Allow notifications</button></div>`;
 }
 let binSel = new Set(), binArm = null;
 function armBin(kind){
@@ -585,6 +586,7 @@ function cleanAction(a){
       if (a.day){ if (!isIso(a.day)) return null; out.day = a.day; }
       if (a.time){ if (!TIME_OK.test(a.time)) return null; out.time = a.time; if (a.end && TIME_OK.test(a.end) && a.end > a.time) out.end = a.end; }
       if (a.remind !== undefined) out.remind = a.remind===null ? null : remindVal(a.remind);
+      if (a.space && isOn(a.space)) out.space = a.space;
     }
     return out;
   }
@@ -694,6 +696,7 @@ function template(note, platform, sp='business'){
   return f(n);
 }
 function stripWhen(s){
+  s = String(s).replace(REPEAT_RE_G,'');
   return s.replace(/\b(on\s+)?(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b/ig,'')
     .replace(/\b(today|tomorrow)\b/ig,'')
     .replace(/\b(in the\s+)?(morning|afternoon|evening)\b/ig,'')
@@ -709,7 +712,7 @@ function guessSpace(t){
   if (isOn('business') && /\b(customer|client|clients|supplier|stock|salon|shop|booking|trim|braids|silk|colour|consult|amaka|funmi|ngozi)\b/.test(t)) return 'business';
   if (isOn('work') && /\b(meeting|team|project|stand-?up|office|manager|deadline)\b/.test(t)) return 'work';
   if (isOn('personal') && /\b(gym|dentist|lunch|dinner|family|mum|birthday|focus|rest|errands|bisi|kemi)\b/.test(t)) return 'personal';
-  return defSpace();
+  return lastSpaceUsed && isOn(lastSpaceUsed) ? lastSpaceUsed : defSpace();
 }
 const MON_IDX = {mon:0,tue:1,wed:2,thu:3,fri:4,sat:5,sun:6};
 const MONTH_NUM = {nov:'11',november:'11',dec:'12',december:'12'};
@@ -813,7 +816,7 @@ function parseRange(t){
   return null;
 }
 /* "remind me 10 and 30 minutes before", "remind me an hour before" -> minutes (one number, or several) */
-const REMIND_PHRASE_RE = /,?\s*remind(?: me)?\s+(?:an?\s+hour|(?:\d+\s*(?:,|and|&)?\s*)+?\s*(?:minutes?|mins?|hours?|hrs?))\s+before/i;
+const REMIND_PHRASE_RE = /(?:,|\band\b)?\s*remind(?: me)?\s+(?:an?\s+hour|(?:\d+\s*(?:,|and|&)?\s*)+?\s*(?:minutes?|mins?|hours?|hrs?))\s+before/i;
 function parseReminders(t){
   const s = String(t||'').toLowerCase();
   if (/remind(?: me)?\s+an?\s+hour\s+before/.test(s)) return 60;
@@ -856,6 +859,8 @@ function parseTaskAction(clean){
   }
   m = clean.match(/^(?:move|reschedule|change)\s+(?:the\s+)?(.+?)\s+to\s+(.+)$/i);
   if (m){
+    const sp = spaceFromSpeech(m[2]);
+    if (sp) return itemAction(m[1], 'edit_item', {space: sp}, 'move it to ' + nm(sp).toLowerCase());
     const target = m[2], fields = {};
     const day = resolveDay(target.toLowerCase()); if (day) fields.day = day;
     const rg = parseRange(target); if (rg && /\d\s*(am|pm)|\d:\d/i.test(target)){ fields.time = rg.time; if (rg.end) fields.end = rg.end; }
@@ -868,7 +873,35 @@ function parseTaskAction(clean){
   if (m) return itemAction(m[1], 'delete_item', {}, 'delete it');
   return null;
 }
+const DAY_SRC = "(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?";
+const REPEAT_RE_G = new RegExp('\\b(?:every\\s+(?:day|week|month|' + DAY_SRC + ')(?:\\s*(?:,|and|&)\\s*' + DAY_SRC + ')*|daily|weekly|monthly)\\b', 'gi');
+/* "every day" -> daily; "every Monday and Wednesday" -> weekly on those days; "every week" or "weekly" -> weekly on this day */
+function parseRepeat(t, day){
+  const s = String(t||'').toLowerCase();
+  if (/\bdaily\b|\bevery day\b/.test(s)) return {f:'d'};
+  const m = s.match(new RegExp('\\bevery\\s+(' + DAY_SRC + '(?:\\s*(?:,|and|&)\\s*' + DAY_SRC + ')*)'));
+  if (m){
+    const wd = [];
+    for (const x of m[1].matchAll(new RegExp(DAY_SRC, 'g'))){ const i = MON_IDX[x[0].slice(0,3)]; if (i !== undefined && !wd.includes(i)) wd.push(i); }
+    if (wd.length) return {f:'w', wd: wd.sort((a,b)=>a-b)};
+  }
+  if (/\bevery week\b|\bweekly\b/.test(s)) return {f:'w', wd:[wIdx(day || TODAY)]};
+  return undefined;
+}
+function parseMonthly(t){ return /\bmonthly\b|\bevery month\b/i.test(String(t||'')); }
+function stripRepeatWords(s){ return String(s||'').replace(REPEAT_RE_G,'').replace(/\s+/g,' ').trim(); }
+/* "remind me to call BC at 6pm", "remind me to call BC 10 minutes before 6pm", "remind me at 5pm" -> a to-do with a time */
+function parseRemindTodo(clean, t){
+  if (!/^remind me\b/i.test(clean) || /^remind me\s+(\d|an?\s+hour)/i.test(clean)) return null;
+  const before = parseReminders(t);
+  const tm = parseRange(t);
+  const body = clean.replace(/^remind me\s*(to\s+)?/i,'');
+  const text = stripWhen(body).replace(/\b\d+\s*(minutes?|mins?|hours?|hrs?)\s+before\b/ig,'').replace(/\b(at|for|on|before|to)\b/ig,' ').replace(/\s+/g,' ').trim();
+  if (!tm) return {reply:'What time should I remind you?', actions:[], ask:{kind:'slot', template:`remind me to ${text || 'do this'} at {}`}};
+  return {reply:"Here's the reminder I'll add.", actions:[{type:'create_todo', space: guessSpace(t), text: cap(text || 'Reminder'), day: resolveDay(t) || TODAY, time: tm.time, remind: before != null ? before : 0}]};
+}
 function parse(text){
+  text = String(text).replace(/\b([ap])\.\s?m\./gi, (x,p) => p.toLowerCase() + 'm');
   const t = text.toLowerCase();
   const day = resolveDay(t) || calDay;
   let time = '09:00', end;
@@ -882,6 +915,8 @@ function parse(text){
   if (isQuestion(t)) return answerQuery(day, time, hasTime, end);
   const task = parseTaskAction(clean);
   if (task) return task;
+  const rem = parseRemindTodo(clean, t);
+  if (rem) return rem;
 
   const taskish = /\b(task|to-?do|remind me to|reminder to)\b/.test(t);
   if (!taskish && /\b(post|draft|caption)\b|instagram|facebook|whatsapp|google|linkedin/.test(t)){
@@ -895,15 +930,21 @@ function parse(text){
   const sec = parseSection(clean, t, space);
   if (sec) return sec;
   const calendarish = /\b(block|focus|admin|hold|break|book|appointment|consult|meeting|lunch|dinner|gym|party|add|event|call|visit)\b/.test(t) && !taskish;
-  if (!calendarish && /\b(remind|todo|to-do|task)\b/.test(t))
-    return {reply:"Here's the task I'll add.", actions:[{type:'create_todo',space,text:cap(clean.replace(/^remind me to\s*/i,'').replace(/^add (a )?(task|to-?do)( to)?\s*/i,''))}]};
+  if (!calendarish && (/\b(remind|todo|to-do|task)\b/.test(t) || parseMonthly(t))){
+    const mo = parseMonthly(t);
+    const dm = t.match(/\bon the (\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\b|\b(\d{1,2})\s+of every month\b/);
+    const dom = dm ? +(dm[1] || dm[2] || dm[3]) : null;
+    const td = mo ? nextDue(dom && dom >= 1 && dom <= 31 ? dom : +TODAY.slice(8,10), TODAY) : (resolveDay(t) || undefined);
+    const txt = stripRepeatWords(clean.replace(/^remind me to\s*/i,'').replace(/^add (a )?(task|to-?do)( to)?\s*/i,'').replace(/\bon the \d{1,2}(?:st|nd|rd|th)?\b/ig,'').replace(/\b\d{1,2}(?:st|nd|rd|th)\b/ig,'').replace(/\b\d{1,2}\s+of every month\b/ig,'').replace(/\bof\b/ig,'')).replace(/\s+/g,' ').replace(/[,\s]+$/,'').trim();
+    return {reply:"Here's the task I'll add.", actions:[{type:'create_todo',space,text:cap(txt || 'Task'),day:td,monthly:mo || undefined}]};
+  }
   if (/\b(block|focus|admin|hold|break)\b/.test(t)){
     const title = cap(stripWhen(clean.replace(REMIND_PHRASE_RE,'').replace(/^block\s*/i,'')).replace(/^for\s+/i,'').replace(/[,\s]+$/,'')) || 'Blocked time';
-    return {reply:`Block ${spokenWhen(day,time)} for ${title.toLowerCase()}?`, actions:[{type:'create_block',space,day,time,end,remind:parseReminders(t),title:title.slice(0,60)}]};
+    return {reply:`Block ${spokenWhen(day,time)} for ${title.toLowerCase()}?`, actions:[{type:'create_block',space,day,time,end,remind:parseReminders(t),title:title.slice(0,60),rep:parseRepeat(t,day)}]};
   }
   if (/\b(book|appointment|consult|braids|silk|cut|meeting|lunch|dinner|gym|party|add|event|call|visit)\b/.test(t)){
     const title = cap(stripWhen(clean.replace(REMIND_PHRASE_RE,'').replace(/^(book|add|schedule)\s+(an?\s+)?/i,'')).replace(/\s+(for|with|on|at)$/i,'').replace(/[,\s]+$/,'')) || 'New event';
-    return {reply:"Here's the event I'll add.", actions:[{type:'create_appointment',space,day,time,end,remind:parseReminders(t),title:title.slice(0,60)}]};
+    return {reply:"Here's the event I'll add.", actions:[{type:'create_appointment',space,day,time,end,remind:parseReminders(t),title:title.slice(0,60),rep:parseRepeat(t,day)}]};
   }
   return {reply:"I can plan events, block time, add tasks or draft posts. Try one of the suggestions below.", actions:[]};
 }
@@ -935,6 +976,7 @@ function applyAction(a){
   if (a.type==='create_todo'){
     const t = {id:uid(),space:a.space,text:a.text,done:false,due: a.day ? undefined : 'This week'};
     if (a.day){ t.day = a.day; if (a.time) t.time = a.time; if (a.monthly) t.rep = {n: +a.day.slice(8,10)}; if (a.lead && a.time) t.lead = a.lead; }
+    if (a.remind !== undefined) t.remind = a.remind;
     S.todos.push(t); return 'Task added';
   }
   if (a.type==='create_section'){ S.checklists.push({id:uid(),space:a.space,title:a.title,items:[],recurring:!!a.recurring}); return `Created section ${a.title}`; }
@@ -945,6 +987,7 @@ function applyAction(a){
     if (a.day) r.obj.day = a.day;
     if (a.time){ r.obj.time = a.time; r.obj.end = a.end; }
     if (a.remind!==undefined) r.obj.remind = a.remind;
+    if (a.space && a.kind!=='item' && isOn(a.space)) r.obj.space = a.space;
     save(); return `Updated ${a.title || a.label}`;
   }
   if (a.type==='delete_item'){
@@ -979,6 +1022,7 @@ let toastT;
 function toast(msg){
   const el = $('#toast');
   el.innerHTML = I('check',18) + esc(msg);
+  el.classList.remove('undo');
   el.classList.add('show');
   clearTimeout(toastT);
   toastT = setTimeout(() => el.classList.remove('show'), 2200);
@@ -1056,16 +1100,12 @@ function calendar(){
   const week = weekOf(calDay);
   const strip = week.map(d => { const n = dayItems(d,'cal').length; return `<button class="day press ${d===calDay?'on':''} ${d===TODAY?'today':''}" data-act="pick-day" data-d="${d}" aria-label="${d===TODAY?'Today, ':''}${fullDate(d)}">${d===TODAY?'<i class="tg">Today</i>':dName(d).slice(0,3)}<b>${dNum(d)}</b>${n?'<span class="dot"></span>':''}</button>`; }).join('');
   const list = dayItems(calDay,'cal');
-  const legend = active().map(s => `<span style="--c:${SPACES[s].c}">${nm(s)}</span>`).join('')
-    + (LENS.cal !== 'all' ? `<span style="--c:${GREY.c}">Busy from other spaces</span>` : '');
   const rangeLbl = `${dNum(week[0])} ${mon(week[0])} – ${dNum(week[6])} ${mon(week[6])} ${week[6].slice(0,4)}`;
   return `${heroCard()}
   <div style="margin-top:10px">${lensBar('cal')}</div>
   <div class="row-head" style="margin:6px 0 8px"><button class="btn sm soft press" data-act="week" data-n="-1" aria-label="Previous week">‹</button><b>${rangeLbl}</b><button class="btn sm soft press" data-act="week" data-n="1" aria-label="Next week">›</button><button class="btn sm soft press" data-act="today-cal" style="margin-left:6px">Today</button></div>
-  <div class="addrow"><button class="btn sm press" data-act="sheet-event">+ Book time</button><button class="btn sm soft press" data-act="sheet-block">+ Block time</button></div>
+  <div class="addrow" style="flex-wrap:nowrap;align-items:center;gap:6px"><button class="btn sm press" data-act="sheet-event" style="white-space:nowrap;padding:6px 10px">+ Book</button><button class="btn sm soft press" data-act="sheet-block" style="white-space:nowrap;padding:6px 10px">+ Block</button><input type="date" id="jump" class="field" aria-label="Jump to a date" value="${calDay}" style="width:auto;padding:4px 6px;font-size:12px;min-height:0;height:30px"></div>
   <div class="days">${strip}</div>
-  <div class="row-head" style="margin:10px 0 0"><span class="muted">Jump to a date</span><input type="date" id="jump" class="field" value="${calDay}" style="width:auto;padding:8px 10px;font-size:13px"></div>
-  <div class="legend">${legend}</div>
   <h2>${fullDate(calDay)}</h2>
   ${list.length ? list.map(v => evCard(v,true)).join('') : empty('calendar', `Nothing planned on ${fullDate(calDay)}. Ask SmartDesk to add something.`, 'Ask SmartDesk', 'open-ask')}`;
 }
@@ -1140,14 +1180,16 @@ function postsView(){
 function icsEscape(v){ return String(v||'').replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n'); }
 function icsStamp(day, time){ return day.replace(/-/g,'') + 'T' + time.replace(':','') + '00'; }
 function exportableEvents(){
-  return S.events.filter(e => isOn(e.space) && isIso(e.day) && TIME_OK.test(e.time)).sort((a,b) => (a.day+a.time) < (b.day+b.time) ? -1 : 1);
+  return S.events.filter(e => isOn(e.space) && isIso(e.day) && TIME_OK.test(e.time) && (e.day >= TODAY || (e.rep && (!e.until || e.until >= TODAY)))).sort((a,b) => (a.day+a.time) < (b.day+b.time) ? -1 : 1);
 }
+function firstOn(e){ for (let d = TODAY, i = 0; i < 400; i++, d = addDays(d, 1)){ if (occursOn(e, d)) return d; } return TODAY; }
 function buildIcs(){
   const now = new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
   const lines = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SmartDesk//Demo//EN','CALSCALE:GREGORIAN','X-WR-CALNAME:SmartDesk'];
   exportableEvents().forEach(e => {
-    lines.push('BEGIN:VEVENT','UID:' + e.id + '@smartdesk','DTSTAMP:' + now, 'DTSTART:' + icsStamp(e.day, e.time));
-    if (e.end && TIME_OK.test(e.end) && e.end > e.time) lines.push('DTEND:' + icsStamp(e.day, e.end)); else lines.push('DURATION:PT1H');
+    const sd = e.rep && e.day < TODAY ? firstOn(e) : e.day;
+    lines.push('BEGIN:VEVENT','UID:' + e.id + '@smartdesk','DTSTAMP:' + now, 'DTSTART:' + icsStamp(sd, e.time));
+    if (e.end && TIME_OK.test(e.end) && e.end > e.time) lines.push('DTEND:' + icsStamp(sd, e.end)); else lines.push('DURATION:PT1H');
     if (e.rep){ lines.push(rruleOf(e.rep, e)); if ((e.skip || []).length) lines.push('EXDATE:' + e.skip.map(d => icsStamp(d, e.time)).join(',')); }
     lines.push('SUMMARY:' + icsEscape(e.title), 'CATEGORIES:' + icsEscape(nm(e.space)));
     remArr(e.remind).forEach(m => lines.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:' + icsEscape(e.title), 'TRIGGER:-PT' + m + 'M','END:VALARM'));
@@ -1170,8 +1212,11 @@ function settings(){
   <div class="card" style="margin-top:14px"><h3>Signed in as ${esc(user ? user.name : 'guest')}</h3>
     <p class="muted" style="margin:6px 0 10px">Demo account, saved on this device only.</p>
     <button class="btn soft block press" data-act="signout">Sign out</button></div>
-  <div class="card"><h3>Your spaces</h3><p class="muted" style="margin:6px 0 10px">Turn a space on or off. Off spaces are hidden but their data is kept.</p>
-    ${spaceRows('toggle-space')}<button class="btn soft block press" style="margin-top:10px" data-act="sheet-rename">Rename spaces</button></div>
+  <div class="card"><h3>How to use SmartDesk</h3><p class="muted" style="margin:6px 0 12px">A short guide, with examples you can try.</p><button class="btn soft block press" data-act="open-guide">Open guide</button></div>
+  ${secRow('spaces','Your spaces', active().map(nm).join(' · '))}
+  ${secOpen.spaces ? `<div class="card"><h3>Your spaces</h3><p class="muted" style="margin:6px 0 10px">Turn a space on or off. Off spaces are hidden but their data is kept.</p>
+    ${spaceRows('toggle-space')}<button class="btn soft block press" style="margin-top:10px" data-act="sheet-rename">Rename spaces</button></div>` : ''}
+  ${isOn('business') ? `<div class="card"><div class="row-head"><span><b>Business name</b><br><span class="muted">${esc(BIZ)}</span></span><button class="btn sm soft press" data-act="open-biz">Change</button></div></div>` : ''}
   ${remindCard()}${secRow('bin','Recently deleted', (S.trash||[]).length + ' deleted')}${secOpen.bin ? binCard() : ''}
   ${secRow('social','Social accounts', S.social.filter(a=>a.on).length + ' connected')}
   ${secOpen.social ? `<div class="card"><div class="row-head"><h3>Social accounts</h3>${chip('Preview',{bg:'#FDE7E3',fg:'#B53F2C'})}</div>
@@ -1182,9 +1227,6 @@ function settings(){
   </div>` : ''}
   <div class="card"><h3>Calendar file</h3><p class="muted" style="margin:6px 0 12px">Download your blocks and appointments as a calendar file. Open it on your phone to add them to your calendar, with their reminders. Make a new file after you change plans.</p>
     <button class="btn soft block press" data-act="export-ics">${I('link',18)} Export to calendar</button></div>
-  ${isOn('business') ? `<div class="card"><div class="row-head"><h3>Customer booking page</h3>${chip('Preview',{bg:'#FDE7E3',fg:'#B53F2C'})}</div>
-    <p class="muted" style="margin:6px 0 12px">What customers see when they book online. They see only busy times, never details.</p>
-    <button class="btn soft block press" data-act="sheet-booking" data-mode="customer">${I('store',18)} Open booking page</button></div>` : ''}
   <div class="card"><h3>Setup screen</h3><p class="muted" style="margin:6px 0 12px">Go back to the screen where you choose your spaces. Your data is kept.</p>
     <button class="btn soft block press" data-act="show-welcome">${I('home',18)} Choose spaces again</button></div>
   <div class="card"><h3>Demo</h3><p class="muted" style="margin:6px 0 12px">Sample data for demonstration. Posting is a preview and does not connect to real accounts. Data is saved on this device only.</p>
@@ -1222,10 +1264,11 @@ function chatSheet(){
     ['Draft a post', 'Draft an Instagram post about my weekend'],
     ['Add a task', 'Remind me to reorder shampoo']
   ];
-  return `<div class="row-head"><h3>Ask SmartDesk</h3>${badge}</div>
+  return `<div style="position:sticky;top:0;z-index:2;background:var(--card);padding:0 0 8px"><button class="btn sm soft press" data-act="open-guide">‹ Guide</button></div><div class="row-head"><h3>Ask SmartDesk</h3>${badge}</div>
   <p class="muted" style="margin:4px 0 10px">Spaces: ${active().map(nm).join(' · ')}. Nothing changes until you confirm.</p>
   <div id="msgs">${msgs}</div>
   <div class="sugg">${sugg.map(([l,t]) => `<button class="press" data-act="suggest" data-t="${esc(t)}">${l}</button>`).join('')}</div>
+  ${voiceActive ? '<button class="btn sm press" data-act="stop-voice" style="margin-bottom:8px">Stop</button>' : ''}
   <div class="chatbar" style="position:static;background:none;padding:6px 0 0"><input id="sheet-in" class="askin" placeholder="Type a request…" autocomplete="off">${SR ? `<button class="send press mic" data-act="voice" aria-label="Speak to SmartDesk">${MIC_SVG}</button>` : ''}<button class="send press" data-act="send-sheet" aria-label="Send">${I('send')}</button></div><button class="btn soft block press" style="margin-top:12px" data-act="close">Done</button>`;
 }
 const SHEETS = {
@@ -1283,6 +1326,26 @@ const SHEETS = {
     ${s.err?`<div class="err">${esc(s.err)}</div>`:''}
     <button class="btn block press" style="margin-top:14px" data-act="save-item">Save</button>
     <button class="btn soft block press" style="margin-top:8px;color:#B53F2C" data-act="del-item" data-l="${s.l}" data-i="${s.i}">Delete task</button>`;
+  },
+  biz(){
+    const s = sheet;
+    return `<h3>Business name</h3><p class="muted">This shows on your booking page and your posts.</p>
+    <span class="lbl">Name</span><input class="field" data-sf="name" value="${esc(s.name)}" maxlength="40">
+    ${s.err?`<div class="err">${esc(s.err)}</div>`:''}
+    <button class="btn block press" style="margin-top:14px" data-act="save-biz">Save</button>`;
+  },
+  guide(){
+    const tryBtn = t => `<button class="pill press" data-act="try" data-t="${esc(t)}">${esc(t)}</button>`;
+    const sec = (title, body, tries) => `<div style="margin-top:14px"><b>${title}</b><p class="muted" style="margin:4px 0 8px">${body}</p><div class="pills">${tries.map(tryBtn).join('')}</div></div>`;
+    return `<h3>How to use SmartDesk</h3><p class="muted">Tap an example to try it. Nothing changes until you confirm.</p>
+    ${sec('Ask SmartDesk', 'Type, or tap the mic and say what you need. You see or hear a plan first. Say "yes" to add it, or "no" to cancel. "No, personal" moves it to another space.', ['Block Wednesday 6pm for rehearsal','Add dentist on Friday at 3pm'])}
+    ${sec('Calendar: book and block', 'Book is for meetings and appointments with a person or place. Block is for protecting your own time, like admin or rest. Both show as busy to other spaces.', ['Book dentist Friday 3pm','Block Wednesday 6pm for rehearsal'])}
+    ${sec('Repeats and reminders', 'Say "every day", "every Monday", "every week" or "monthly". Say "remind me 10 minutes before" for a reminder.', ['Block 9am for admin every day','Remind me to call BC at 6pm'])}
+    ${sec('To-dos', 'Tasks are grouped by space and due date. Tick off a monthly bill and the next date is set for you.', ['Pay Netflix 15th of every month','Remind me to reorder shampoo'])}
+    ${sec('Changing things', 'Move an item to another space by saying so. Swipe away the Undo message to close it.', ['Move dentist to school','Mark reorder shampoo done'])}
+    ${sec('Deleted items', 'Deleted items stay under Recently deleted in Settings for 7 days.', [])}
+    ${sec('Calendar file', 'Export from Settings to add your items and reminders to your phone calendar. Reminders in the app only fire while it is open.', [])}
+    <button class="btn block press" style="margin-top:14px" data-act="close">Done</button>`;
   },
   spaces(){
     return `<h3>Your spaces</h3><p class="muted">Busy time in one space shows in the others. Turn on the ones you manage.</p>
@@ -1427,8 +1490,9 @@ function render(){
     ? `<button class="ask press" data-tab="chat"><span class="fab">${I(ic,26)}</span>Ask</button>`
     : `<button class="tab press ${view===k?'on':''}" data-tab="${k}">${I(ic)}${l}<span class="pip"></span></button>`).join('');
   const hideAsk = view==='signup' || view==='welcome';
-  $('#askbar').innerHTML = hideAsk ? '' : `<input id="ask-in" class="askin" placeholder="Ask SmartDesk to block, book, add or draft…" autocomplete="off">${SR ? `<button class="send press mic" data-act="voice" aria-label="Speak to SmartDesk">${MIC_SVG}</button>` : ''}<button class="send press" data-act="send-ask" aria-label="Send">${I('send')}</button>`;
+  $('#askbar').innerHTML = hideAsk ? '' : `<button class="send press" data-act="open-ask" aria-label="Open chat history">${I('chat')}</button><input id="ask-in" class="askin" placeholder="Ask SmartDesk to block, book, add or draft…" autocomplete="off">${SR ? `<button class="send press mic" data-act="voice" aria-label="Speak to SmartDesk">${MIC_SVG}</button>` : ''}<button class="send press" data-act="send-ask" aria-label="Send">${I('send')}</button>`;
   $('#screen').innerHTML = VIEWS[view]();
+  if (voiceActive && !hideAsk) $('#askbar').insertAdjacentHTML('afterbegin', '<button class="btn sm press" data-act="stop-voice" style="margin-right:6px">Stop</button>');
   if (view==='chat'){ const sc = $('#screen'); sc.scrollTop = sc.scrollHeight; }
 }
 function go(v){ view = v; render(); $('#screen').scrollTop = view==='chat' ? $('#screen').scrollHeight : 0; }
@@ -1457,6 +1521,10 @@ async function send(textArg, fromVoice=false){
   busy = true;
   if (inEl) inEl.value = '';
   chat.push({who:'me',text});
+  if (pendingMsgs().length && /^(yes|yeah|yep|ok|okay|sure|no|nope|cancel|done)\b/i.test(text)){
+    const reply = decidePending(text);
+    if (reply){ chat.push({who:'bot', text: reply}); busy = false; showChat(); return; }
+  }
   chat.push({typing:true});
   showChat();
   const pre = resolveAsk(text);
@@ -1475,13 +1543,23 @@ const MIC_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" str
 function setMic(){ document.querySelectorAll('.mic').forEach(b => b.classList.toggle('on', listening)); }
 function listen(onText){
   if (!SR) return;
-  const r = new SR(); r.lang = 'en-US'; r.interimResults = false; r.maxAlternatives = 1;
-  r.onstart = () => { listening = true; setMic(); };
-  r.onresult = e => onText(e.results[0][0].transcript.toLowerCase());
-  r.onerror = () => { listening = false; setMic(); toast('Didn’t hear that. Tap Confirm to continue'); };
-  r.onend = () => { listening = false; setMic(); };
+  const gen = voiceGen;
+  const r = new SR(); r.lang = 'en-US'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+  let text = '', pauseT = null, sent = false;
+  const finish = () => { if (sent || gen !== voiceGen) return; sent = true; clearTimeout(pauseT); try { r.stop(); } catch(e){} onText(text.trim().toLowerCase()); };
+  r.onstart = () => { listening = true; setMic(); setVoiceActive(true); };
+  r.onresult = e => {
+    let all = ''; for (let i = 0; i < e.results.length; i++) all += e.results[i][0].transcript + ' ';
+    text = all;
+    if (/\b(stop|cancel)\b/i.test(all)){ stopVoice(); return; }
+    clearTimeout(pauseT);
+    if (/\bdone\s*$/i.test(all.trim())) return finish();
+    pauseT = setTimeout(finish, 1500);
+  };
+  r.onerror = () => { listening = false; setMic(); setVoiceActive(false); if (gen === voiceGen) toast('Didn’t hear that. Try again'); };
+  r.onend = () => { listening = false; setMic(); setVoiceActive(false); if (!sent && text.trim() && gen === voiceGen) finish(); };
   rec = r;
-  try { r.start(); } catch(err) { listening = false; setMic(); }
+  try { r.start(); } catch(err) { listening = false; setMic(); setVoiceActive(false); }
 }
 function startVoice(){
   if (!SR) return toast('Voice needs Chrome or Safari');
@@ -1489,13 +1567,26 @@ function startVoice(){
   if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
   listen(text => send(text, true));
 }
+let voiceActive = false, voiceGen = 0, lastSpaceUsed = null, chatFromGuide = false;
+function setVoiceActive(v){ if (voiceActive !== v){ voiceActive = v; render(); if (sheet && sheet.type==='chat') renderSheet(); } }
+function stopVoice(){
+  voiceGen++;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if (rec){ try { rec.abort(); } catch(e){} }
+  listening = false; setMic(); setVoiceActive(false);
+  pendingAsk = null; voicePick = null;
+  toast('Stopped');
+}
 function speak(text, then){
   const clean = String(text).replace(/\s*\(offline mode\)/,'');
+  const gen = voiceGen;
   if (!('speechSynthesis' in window)){ if (then) then(); return; }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(clean);
   u.lang = 'en-US'; u.rate = 1;
-  if (then){ u.onend = then; u.onerror = then; }
+  setVoiceActive(true);
+  const done = () => { setVoiceActive(false); if (then && gen === voiceGen) then(); };
+  u.onend = done; u.onerror = done;
   speechSynthesis.speak(u);
 }
 
@@ -1503,7 +1594,7 @@ function speak(text, then){
 function confirmPlan(i){
   const m = chat[i]; if (!m || m.status !== 'pending') return null;
   lastBin = null;
-  const msgs = m.plan.map(applyAction); m.status = 'done'; save(); refresh();
+  const msgs = m.plan.map(applyAction); m.plan.forEach(a => { if (a.space) lastSpaceUsed = a.space; }); m.status = 'done'; save(); refresh();
   if (lastBin) toastUndo(msgs[0], lastBin); else toast(msgs[0]);
   return msgs.join('. ');
 }
@@ -1528,70 +1619,79 @@ function spokenWhen(day, time){
   return [d, t].filter(Boolean).join(' ');
 }
 function spokenName(a){
-  const raw = String(a.title || a.text || a.label || '').replace(/\s*\(.*\)$/, '');
-  return raw.split(/\s+/).slice(0,3).join(' ');
+  return String(a.title || a.text || a.label || '').replace(/\s*\(.*\)$/, '').trim();
 }
+function spaceWord(s){ return SPACES[s] ? nm(s).toLowerCase() : ''; }
+/* Short read-back: "Wednesday 6pm for rehearsal, school" */
 function shortSay(a){
   const name = spokenName(a), when = spokenWhen(a.day, a.time);
   switch (a.type){
-    case 'create_block': return `Block ${when}${name ? ', ' + name : ''}`;
-    case 'create_appointment': return `Book ${name}${when ? ' ' + when : ''}`;
-    case 'create_todo': return `Add task ${name}`;
-    case 'create_section': return `Create section ${name}`;
-    case 'create_post': return `Draft a ${PLAT[a.platform] ? PLAT[a.platform].n : ''} post`;
-    case 'edit_item': return when ? `Move ${name} to ${when}` : `Change ${name}`;
-    case 'delete_item': return `Delete ${name}`;
-    case 'done_item': return `Mark ${name} done`;
+    case 'create_block':
+    case 'create_appointment': {
+      const core = [when, name ? 'for ' + name : ''].filter(Boolean).join(' ');
+      return [core, spaceWord(a.space)].filter(Boolean).join(', ');
+    }
+    case 'create_todo': return [name, spaceWord(a.space)].filter(Boolean).join(', ');
+    case 'create_section': return `section ${name}`;
+    case 'create_post': return `${PLAT[a.platform] ? PLAT[a.platform].n : ''} post`;
+    case 'edit_item': return a.space ? `${name} to ${spaceWord(a.space)}` : when ? `${name} to ${when}` : name;
+    case 'delete_item': return `delete ${name}`;
+    case 'done_item': return `mark ${name} done`;
     default: return describe(a);
   }
 }
-/* Voice confirmation: reads the plan back and listens for yes or no */
 function voiceReply(r){
   voicePick = null;
   if (!r.actions.length) return speak(r.reply, r.ask ? () => listen(t => send(t, true)) : undefined);
   const pend = pendingMsgs();
-  if (pend.length > 1) return speak(`You have ${pend.length} requests waiting. Say a number and yes or no, or say yes to add them all.`, () => listen(handleVoiceConfirm));
-  const plan = r.actions.map(shortSay).join(', then ');
-  speak(`${plan}. Yes or no?`, () => listen(handleVoiceConfirm));
+  if (pend.length > 1) return speak(`You have ${pend.length} waiting. Say a number, then yes or no.`, () => listen(handleVoiceConfirm));
+  speak(`${r.actions.map(shortSay).join(', then ')}. Yes or no?`, () => listen(handleVoiceConfirm));
+}
+/* A space named in speech, e.g. "school" or "personal" */
+function spaceFromSpeech(said){
+  const t = ' ' + String(said||'').toLowerCase().replace(/[.,!?]/g,' ') + ' ';
+  return active().find(k => t.includes(' ' + nm(k).toLowerCase() + ' ')) || null;
+}
+/* Answer to a pending plan. "yes" adds it, "no" or "cancel" drops it, "no school" moves it to school and adds it. */
+function decidePending(said){
+  const pend = pendingMsgs();
+  if (!pend.length) return null;
+  const t = String(said||'').toLowerCase().trim();
+  const yes = /^(yes|yeah|yep|yup|ok|okay|sure|confirm|go ahead|do it|add it|done)\b/.test(t);
+  const no = /^(no|nope|cancel|skip|don'?t)\b/.test(t);
+  if (!yes && !no) return null;
+  if (pend.length > 1 && yes && /\ball\b/.test(t)){ pend.forEach(p => confirmPlan(p.i)); return 'Added.'; }
+  let target = pend[pend.length - 1];
+  if (pend.length > 1){ const n = pickNumber(t, pend.length); if (n !== null) target = pend[n]; }
+  if (no){
+    let fix = t.replace(/^(no|nope|skip|don'?t)\b[,.\s]*/,'').trim();
+    const sp = spaceFromSpeech(fix);
+    if (sp) fix = fix.replace(new RegExp('\\b' + escRe(nm(sp).toLowerCase()) + '\\b','g'),'').replace(/\s+/g,' ').trim();
+    const noFix = !fix || /^(cancel|never mind|nevermind|stop)$/.test(fix);
+    if (noFix && !sp){ cancelPlan(target.i); return 'Cancelled.'; }
+    target.m.plan.forEach(x => {
+      if (sp && x.space !== undefined) x.space = sp;
+      if (!noFix){ const name = cap(fix).slice(0,60); if (x.type === 'create_todo') x.text = name; else if (x.title !== undefined) x.title = name; }
+    });
+    confirmPlan(target.i);
+    return sp ? `Added to ${nm(sp)}.` : 'Added.';
+  }
+
+  confirmPlan(target.i);
+  return 'Added.';
 }
 function handleVoiceConfirm(said){
-  const pend = pendingMsgs();
-  if (!pend.length) return speak('Nothing is waiting for confirmation.');
-  const yes = /\b(yes|yeah|yep|yup|confirm|confirmed|ok|okay|sure|go ahead|do it|add it|all)\b/.test(said);
-  const no = /\b(no|nope|cancel|don't|dont|stop|skip)\b/.test(said);
-  const again = () => listen(handleVoiceConfirm);
-  if (pend.length > 1 && /\ball\b/.test(said) && (yes || no)){
-    pend.forEach(p => yes ? confirmPlan(p.i) : cancelPlan(p.i));
-    voicePick = null;
-    return speak(yes ? `Added ${pend.length} requests.` : 'Cancelled them all.');
-  }
-  if (pend.length === 1){
-    if (yes){ const t = confirmPlan(pend[0].i); return speak(t || 'Added.'); }
-    if (no){ cancelPlan(pend[0].i); return speak('Cancelled.'); }
-    return speak('Sorry, say yes to add it or no to cancel.', again);
-  }
-  const num = pickNumber(said, pend.length);
-  if (num !== null){
-    const target = pend[num];
-    if (yes){ voicePick = null; const t = confirmPlan(target.i); return speak(t || 'Added.'); }
-    if (no){ voicePick = null; cancelPlan(target.i); return speak('Cancelled.'); }
-    voicePick = num;
-    return speak(`Number ${num+1}: ${describe(target.m.plan[0])}. Say yes or no.`, again);
-  }
-  if (voicePick !== null && (yes || no)){
-    const target = pend[voicePick]; voicePick = null;
-    if (!target) return speak('That request is gone.');
-    if (yes){ const t = confirmPlan(target.i); return speak(t || 'Added.'); }
-    cancelPlan(target.i); return speak('Cancelled.');
-  }
-  const list = pend.map((p,k) => `${k+1}, ${describe(p.m.plan[0])}`).join('. ');
-  speak(`Which one? ${list}. Say the number, then yes or no.`, again);
+  if (!pendingMsgs().length) return speak('Nothing is waiting.');
+  const reply = decidePending(said);
+  if (reply) return speak(reply, pendingMsgs().length ? () => listen(handleVoiceConfirm) : undefined);
+  return send(said, true);
 }
 
 function showChat(){ if (sheet && sheet.type==='chat') renderSheet(); else openSheet({type:'chat'}); }
 
 /* ---------- Actions ---------- */
 async function act(name, ds){
+  if (name !== 'restore' && name !== 'toast-close' && $('#toast').classList.contains('undo')) hideUndo();
   switch(name){
     case 'signup': {
       const name = ($('#su-name').value || '').trim();
@@ -1754,7 +1854,7 @@ async function act(name, ds){
 
     case 'week': calDay = addDays(calDay, 7*(+ds.n)); return render();
     case 'today-cal': calDay = TODAY; return render();
-    case 'open-ask': return openSheet({type:'chat'});
+    case 'open-ask': chatFromGuide = false; return openSheet({type:'chat'});
     case 'send-ask': case 'send-sheet': return send();
     case 'voice': return startVoice();
     case 'edit-post': {
@@ -1768,6 +1868,12 @@ async function act(name, ds){
     case 'sheet-task': return openSheet({type:'task',space:defSpace(),text:'',due:'Today',err:''});
     case 'sheet-compose': draft = newDraft(); draft.space = postSpaces().includes(defSpace()) ? defSpace() : (postSpaces()[0] || 'personal'); return openSheet({type:'compose'});
     case 'sheet-sync': return openSheet({type:'sync',step:'choose'});
+    case 'open-guide': return openSheet({type:'guide'});
+    case 'open-biz': return openSheet({type:'biz', name: BIZ, err:''});
+    case 'save-biz': { const s = sheet, v = (s.name||'').trim(); if (!v){ s.err='Enter a business name.'; return renderSheet(); } BIZ = v.slice(0,40); lsSet('smartdesk-biz', JSON.stringify(BIZ)); closeSheet(); render(); return toast('Business name saved'); }
+    case 'try': { chatFromGuide = true; openSheet({type:'chat'}); const i = $('#sheet-in'); if (i){ i.value = ds.t; i.focus(); } return; }
+    case 'stop-voice': return stopVoice();
+    case 'toast-close': return hideUndo();
     case 'close': return closeSheet();
     case 'wd-toggle': { const i = +ds.v; const cur = sheet.wd || []; sheet.wd = cur.includes(i) ? cur.filter(x => x!==i) : [...cur, i].sort((a,b)=>a-b); sheet.err=''; return renderSheet(); }
     case 'rem-toggle': { const cur = sheet[ds.k]; let arr = Array.isArray(cur) ? cur.map(String) : (cur==null || cur==='none' || cur==='') ? [] : [String(cur)]; arr = arr.includes(ds.v) ? arr.filter(x => x!==ds.v) : [...arr, ds.v]; sheet[ds.k] = arr.length ? arr : 'none'; sheet.err=''; return renderSheet(); }
@@ -1912,6 +2018,8 @@ document.addEventListener('keydown', e => {
 if ('serviceWorker' in navigator && location.protocol==='https:' && !/claude\.ai|claudeusercontent/.test(location.hostname)){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
+
+(() => { const el = $('#toast'); let sx = null; el.addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, {passive:true}); el.addEventListener('touchend', e => { if (sx !== null && Math.abs(e.changedTouches[0].clientX - sx) > 50) hideUndo(); sx = null; }); })();
 
 render();
 
