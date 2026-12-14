@@ -1,8 +1,8 @@
-# SmartDesk demo app
+# SmartDesk
 
 **Your smart assistant for the day-to-day.** Book, block, plan and post, in one chat.
 
-An installable web app (PWA) demo. Spaces (Personal, Business, Work) can be switched on or off in Settings. Busy time in one space shows as busy in the others.
+An installable web app (PWA). New accounts start empty. Spaces (Personal, Business, Work) can be switched on or off in Settings. Busy time in one space shows as busy in the others.
 
 ## What it does
 

@@ -12,7 +12,7 @@
 <link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<title>SmartDesk Demo</title>
+<title>SmartDesk</title>
 <style>
 :root{
   --primary:#0F766E;--primary-2:#14958A;--primary-soft:#E6F4F1;
@@ -118,6 +118,7 @@ h3{font-size:15px;font-weight:700;margin:0}
 .task{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
 .task:last-child{border-bottom:0}
 .task .t{flex:1;font-size:14px;font-weight:500}
+.task .meta{display:flex;flex-wrap:wrap;gap:4px 6px;margin-top:5px}
 .task.done .t{color:var(--muted);text-decoration:line-through}
 .check{width:24px;height:24px;flex:none;border-radius:8px;border:2px solid #C9D3D0;display:flex;align-items:center;justify-content:center;color:#fff}
 .done .check{background:var(--primary);border-color:var(--primary)}
@@ -319,7 +320,7 @@ const KIND = {personal:'Personal', business:'Appointment', work:'Work'};
 const GREY = {c:'#94A3B8', bg:'#EEF1F5', fg:'#475569'};
 const TPL = {
   business:{
-    instagram:n => `✨ ${n}\n\nBook your appointment by DM. #BloomHairStudio #LagosHair #HairStylist`,
+    instagram:n => `✨ ${n}\n\nSend us a message to book. #${BIZ.replace(/[^A-Za-z0-9]/g,'')}`,
     facebook:n => `${n}\n\nMessage us to book your appointment today.`,
     whatsapp:n => `${n}. Reply to this status to book before slots fill up.`,
     linkedin:n => `${n}\n\nBook a session with us this week. Message us to find a time.`,
@@ -343,7 +344,13 @@ function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
 function lsDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
 function lsJSON(k){ try{ const s = lsGet(k); return s ? JSON.parse(s) : null; }catch(e){ return null; } }
 
+/* New accounts start empty. */
 function seedAll(){
+  return {weekStart: WEEK_START, events:[], todos:[], checklists:[], posts:[], cleanSlate:true,
+    sync:{on:false, twoWay:true, cals:[{n:'Personal',on:true},{n:'Work',on:true},{n:BIZ,on:false},{n:'Online bookings',on:false}], log:[]}};
+}
+/* The sample data older versions started with. Used once to remove it from devices that still have it. */
+function demoSeed(){
   const ev = (space, day, time, title, kind, vis='busy') => ({id:uid(), space, day: ISO_OF[day], time, title, kind, vis});
   const td = (space, text, done, due) => ({id:uid(), space, text, done, due});
   const cl = (space, title, items) => ({id:uid(), space, title, items});
@@ -403,11 +410,23 @@ if (!S.social) S.social = [];
 ['instagram','facebook','whatsapp','gbp','linkedin'].forEach(k => { if (!S.social.some(a => a.k===k)) S.social.push({k, on:false}); });
 S.social.forEach(a => a.busy = false);
 S.events.forEach(e => { if (ISO_OF[e.day]) e.day = ISO_OF[e.day]; });
-if (S.weekStart && S.weekStart !== WEEK_START) {
-  const shift = Math.round((new Date(WEEK_START+'T00:00:00') - new Date(S.weekStart+'T00:00:00')) / 86400000);
-  S.events.forEach(e => { if (isIso(e.day)) e.day = addDays(e.day, shift); });
-}
+/* Entries keep their real dates. (Older versions moved everything forward each week to keep the sample data current.) */
 S.weekStart = WEEK_START;
+/* One time: remove the sample data older versions added, leaving anything the user made */
+if (!S.cleanSlate){
+  const d = demoSeed();
+  const evKey = e => [e.space, e.title, e.kind, e.time].join('|');
+  const evs = new Set(d.events.map(evKey));
+  S.events = S.events.filter(e => !evs.has(evKey(e)));
+  const tds = new Set(d.todos.map(t => t.space + '|' + t.text));
+  S.todos = S.todos.filter(t => !(tds.has(t.space + '|' + t.text) && typeof t.due === 'string' && !t.day));
+  const cls = new Set(d.checklists.map(l => l.space + '|' + l.title));
+  S.checklists = S.checklists.filter(l => !cls.has(l.space + '|' + l.title));
+  const pts = new Set(d.posts.map(p => p.space + '|' + p.caption));
+  S.posts = S.posts.filter(p => !(pts.has(p.space + '|' + p.caption) && !p.buf));
+  S.cleanSlate = true;
+  lsSet(KDATA, JSON.stringify(S));
+}
 S.trash = S.trash || [];
 S.posts.forEach(p => { delete p.sending; });
 /* Extra platforms each space has added, and platforms the user typed in themselves */
@@ -735,7 +754,7 @@ function stripWhen(s){
     .replace(/\b(today|tomorrow)\b/ig,'')
     .replace(/\b(in the\s+)?(morning|afternoon|evening)\b/ig,'')
     .replace(spaceWordRe(),'')
-    .replace(/\b\d{1,2}(st|nd|rd|th)?\s+(nov|november|dec|december)\b/ig,'')
+    .replace(gl(DATE_DM),'').replace(gl(DATE_MD),'').replace(gl(DATE_ORD),'')
     .replace(RANGE_G, m => (parseRange(m)||{}).end ? '' : m)
     .replace(/\b(at\s+)?\d{1,2}:\d{2}\b/ig,'')
     .replace(/\b(at\s+)?\d{1,2}(:\d{2})?\s*(am|pm)\b/ig,'')
@@ -743,16 +762,39 @@ function stripWhen(s){
 }
 function guessSpace(t){
   for (const k of ORDER){ if (isOn(k) && new RegExp('\\b' + escRe(SPACES[k].label.toLowerCase()) + '\\b').test(t)) return k; }
-  if (isOn('business') && /\b(customer|client|clients|supplier|stock|salon|shop|booking|trim|braids|silk|colour|consult|amaka|funmi|ngozi)\b/.test(t)) return 'business';
+  if (isOn('business') && /\b(customer|client|clients|supplier|stock|salon|shop|booking|trim|braids|silk|colour|consult)\b/.test(t)) return 'business';
   if (isOn('work') && /\b(meeting|team|project|stand-?up|office|manager|deadline)\b/.test(t)) return 'work';
-  if (isOn('personal') && /\b(gym|dentist|lunch|dinner|family|mum|birthday|focus|rest|errands|bisi|kemi)\b/.test(t)) return 'personal';
+  if (isOn('personal') && /\b(gym|dentist|lunch|dinner|family|mum|birthday|focus|rest|errands)\b/.test(t)) return 'personal';
   return lastSpaceUsed && isOn(lastSpaceUsed) ? lastSpaceUsed : defSpace();
 }
 const MON_IDX = {mon:0,tue:1,wed:2,thu:3,fri:4,sat:5,sun:6};
-const MONTH_NUM = {nov:'11',november:'11',dec:'12',december:'12'};
+/* Dates in words: "15th of December", "15 Dec", "December 15th", "Dec 15", or just "the 15th" */
+const MONTH_SRC = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const DATE_DM = new RegExp('\\b(?:on\\s+)?(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?' + MONTH_SRC + '\\b(?:\\s+(20\\d\\d)\\b)?', 'i');
+const DATE_MD = new RegExp('\\b(?:on\\s+)?' + MONTH_SRC + '\\.?\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(20\\d\\d)\\b)?', 'i');
+const DATE_ORD = /\b(?:on\s+)?(?:the\s+)?(\d{1,2})(st|nd|rd|th)\b(?!\s+(?:time|floor|place))/i;
+const gl = re => new RegExp(re.source, 'gi');
+function mkDay(d, m, y){
+  const now = new Date(TODAY + 'T00:00:00');
+  let yr = y ? +y : now.getFullYear();
+  let dt = new Date(yr, m, d);
+  if (dt.getMonth() !== m) return null;
+  if (!y && localIso(dt) < TODAY){ yr++; dt = new Date(yr, m, d); if (dt.getMonth() !== m) return null; }
+  return localIso(dt);
+}
+const monIdx = s => ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(String(s).slice(0,3).toLowerCase());
+function wordDate(t){
+  let m = t.match(DATE_DM); if (m) return mkDay(+m[1], monIdx(m[2]), m[3]);
+  m = t.match(DATE_MD); if (m) return mkDay(+m[2], monIdx(m[1]), m[3]);
+  m = t.match(DATE_ORD);
+  if (m){ const now = new Date(TODAY + 'T00:00:00'), d = +m[1];
+    let dt = new Date(now.getFullYear(), now.getMonth(), d);
+    if (localIso(dt) < TODAY || dt.getMonth() !== now.getMonth()) dt = new Date(now.getFullYear(), now.getMonth() + 1, d);
+    return dt.getDate() === d ? localIso(dt) : null; }
+  return null;
+}
 function resolveDay(t){
-  const dm = t.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(nov|november|dec|december)\b/);
-  if (dm) return `2026-${MONTH_NUM[dm[2]]}-${String(dm[1]).padStart(2,'0')}`;
+  const wd = wordDate(t); if (wd) return wd;
   if (/\btoday\b/.test(t)) return TODAY;
   if (/\btomorrow\b/.test(t)) return TOMORROW;
   const wm = t.match(/\b(mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)\b/);
@@ -969,7 +1011,7 @@ function parse(text){
     const dm = t.match(/\bon the (\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\b|\b(\d{1,2})\s+of every month\b/);
     const dom = dm ? +(dm[1] || dm[2] || dm[3]) : null;
     const td = mo ? nextDue(dom && dom >= 1 && dom <= 31 ? dom : +TODAY.slice(8,10), TODAY) : (resolveDay(t) || undefined);
-    const txt = stripRepeatWords(clean.replace(/^remind me to\s*/i,'').replace(/^add (a )?(task|to-?do)( to)?\s*/i,'').replace(/\bon the \d{1,2}(?:st|nd|rd|th)?\b/ig,'').replace(/\b\d{1,2}(?:st|nd|rd|th)\b/ig,'').replace(/\b\d{1,2}\s+of every month\b/ig,'').replace(/\bof\b/ig,'')).replace(/\s+/g,' ').replace(/[,\s]+$/,'').trim();
+    const txt = stripRepeatWords(stripWhen(clean.replace(/^remind me to\s*/i,'').replace(/^add (a )?(task|to-?do)( to)?\s*/i,'').replace(/\b\d{1,2}\s+of every month\b/ig,'')).replace(/\bon the \d{1,2}(?:st|nd|rd|th)?\b/ig,'').replace(/\b\d{1,2}(?:st|nd|rd|th)\b/ig,'').replace(/\b\d{1,2}\s+of every month\b/ig,'').replace(/\bof\b/ig,'')).replace(/\s+/g,' ').replace(/[,\s]+$/,'').replace(/\s+(on|by|at|for|due)$/i,'').trim();
     return {reply:"Here's the task I'll add.", actions:[{type:'create_todo',space,text:cap(txt || 'Task'),day:td,monthly:mo || undefined}]};
   }
   if (/\b(block|focus|admin|hold|break)\b/.test(t)){
@@ -1334,7 +1376,8 @@ function tasks(){
   const spaceChip = s => L==='all' ? ` ${chip(nm(s), SPACES[s])}` : '';
   const lists = st.lists.map(l => `<div class="card"><div class="row-head"><h3 data-act="edit-section" data-l="${l.id}" style="cursor:pointer">${esc(l.title)}</h3>${l.recurring === false ? chip('One-off',{bg:'#EEF2F7',fg:'#475569'}) : chip('Recurring',{bg:'#E6F4F1',fg:'#0F766E'})}${spaceChip(l.space)}</div>
     ${l.items.map((it,i) => `<div class="task press ${it.d?'done':''}" data-act="item" data-l="${l.id}" data-i="${i}" style="cursor:pointer"><span class="check">${it.d?I('check',15):''}</span><span class="t" data-act="edit-item" data-l="${l.id}" data-i="${i}" style="cursor:pointer;flex:1">${esc(it.t)}</span><button class="x" data-act="del-item" data-l="${l.id}" data-i="${i}" aria-label="Delete item" style="margin-left:auto">${I('trash',17)}</button></div>`).join('')}</div>`).join('');
-  const rowOf = t => `<div class="task ${t.done?'done':''}"><span class="check press" data-act="todo" data-id="${t.id}" style="cursor:pointer">${t.done?I('check',15):''}</span><span class="t" data-act="edit-todo" data-id="${t.id}" style="cursor:pointer">${esc(t.text)}${spaceChip(t.space) ? '<div style="margin-top:4px">'+spaceChip(t.space)+'</div>' : ''}</span>${(t.day||t.due) ? chip(dueText(t),{bg:'#FEF3C7',fg:'#B45309'}) : ''}${t.rep ? chip('Monthly',{bg:'#E6F4F1',fg:'#0F766E'}) : ''}${t.lead ? chip('Remind '+t.lead+'d before',{bg:'#FEF3C7',fg:'#B45309'}) : ''}${t.remind!=null ? chip('🔔 '+remindText(t.remind),{bg:'#EEF2F7',fg:'#475569'}) : ''}<button class="x" data-act="del-todo" data-id="${t.id}" aria-label="Delete">${I('trash',17)}</button></div>`;
+  const rowOf = t => { const meta = `${spaceChip(t.space)}${(t.day||t.due) ? ' ' + chip(dueText(t),{bg:'#FEF3C7',fg:'#B45309'}) : ''}${t.rep ? ' ' + chip('Monthly',{bg:'#E6F4F1',fg:'#0F766E'}) : ''}${t.lead ? ' ' + chip('Remind '+t.lead+'d before',{bg:'#FEF3C7',fg:'#B45309'}) : ''}${t.remind!=null ? ' ' + chip('🔔 '+remindText(t.remind),{bg:'#EEF2F7',fg:'#475569'}) : ''}`.trim();
+    return `<div class="task ${t.done?'done':''}"><span class="check press" data-act="todo" data-id="${t.id}" style="cursor:pointer">${t.done?I('check',15):''}</span><span class="t" data-act="edit-todo" data-id="${t.id}" style="cursor:pointer;min-width:0">${esc(t.text)}${meta ? `<div class="meta">${meta}</div>` : ''}</span><button class="x" data-act="del-todo" data-id="${t.id}" aria-label="Delete" style="flex:none">${I('trash',17)}</button></div>`; };
   return `<div class="row-head"><h1>Tasks</h1></div>
   <div class="addrow"><button class="btn sm press" data-act="sheet-task">+ Add task</button></div>
   <div style="margin-top:10px">${lensBar('tasks')}</div>
@@ -1379,7 +1422,7 @@ function exportableEvents(){
 function firstOn(e){ for (let d = TODAY, i = 0; i < 400; i++, d = addDays(d, 1)){ if (occursOn(e, d)) return d; } return TODAY; }
 function buildIcs(){
   const now = new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
-  const lines = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SmartDesk//Demo//EN','CALSCALE:GREGORIAN','X-WR-CALNAME:SmartDesk'];
+  const lines = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SmartDesk//EN','CALSCALE:GREGORIAN','X-WR-CALNAME:SmartDesk'];
   exportableEvents().forEach(e => {
     const sd = e.rep && e.day < TODAY ? firstOn(e) : e.day;
     lines.push('BEGIN:VEVENT','UID:' + e.id + '@smartdesk','DTSTAMP:' + now, 'DTSTART:' + icsStamp(sd, e.time));
@@ -1404,7 +1447,7 @@ function settings(){
     : `<p class="muted" style="margin:6px 0 12px">Bring your existing calendar into SmartDesk.</p><button class="btn block press" data-act="sheet-sync">${I('link',18)} Connect calendar</button>`;
   return `<h1>Settings</h1>
   <div class="card" style="margin-top:14px"><h3>Signed in as ${esc(user ? user.name : 'guest')}</h3>
-    <p class="muted" style="margin:6px 0 10px">Demo account, saved on this device only.</p>
+    <p class="muted" style="margin:6px 0 10px">Your data is saved on this device only.</p>
     <button class="btn soft block press" data-act="signout">Sign out</button></div>
   <div class="card"><h3>How to use SmartDesk</h3><p class="muted" style="margin:6px 0 12px">A short guide, with examples you can try.</p><button class="btn soft block press" data-act="open-guide">Open guide</button></div>
   ${secRow('spaces','Your spaces', active().map(nm).join(' · '))}
@@ -1416,7 +1459,7 @@ function settings(){
   ${secOpen.social ? socialCard() : ''}
   <div class="card"><h3>Calendar file</h3><p class="muted" style="margin:6px 0 12px">Download your blocks and appointments as a calendar file. Open it on your phone to add them to your calendar, with their reminders. Make a new file after you change plans.</p>
     <button class="btn soft block press" data-act="export-ics">${I('link',18)} Export to calendar</button></div>
-  <p class="muted" style="text-align:center">SmartDesk demo · v4 (spaces)</p>`;
+  <p class="muted" style="text-align:center">SmartDesk</p>`;
 }
 
 const VIEWS = {signup, welcome, calendar, tasks, posts:postsView, settings};
@@ -1711,7 +1754,7 @@ function render(){
   for (const k of Object.keys(LENS)) if (LENS[k]!=='all' && !isOn(LENS[k])) LENS[k]='all';
   $('#app').classList.toggle('welcome-mode', view==='signup' || view==='welcome');
   $('#top').innerHTML = `${LOGO(38)}
-    <div class="brandcol"><div class="name">SmartDesk <span class="demo">Demo</span></div></div>
+    <div class="brandcol"><div class="name">SmartDesk</div></div>
     <button class="avatar press" data-tab="settings" aria-label="Settings">${esc(firstName().charAt(0).toUpperCase())}</button>`;
   $('#tabs').innerHTML = TABS.map(([k,l,ic]) => k==='chat'
     ? `<button class="ask press" data-tab="chat"><span class="fab">${I(ic,26)}</span>Ask</button>`
