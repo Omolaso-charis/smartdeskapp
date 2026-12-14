@@ -1019,7 +1019,8 @@ function applyAction(a){
 }
 
 /* ---------- Buffer (real posting through the Netlify function) ---------- */
-const BUF_URL = '/.netlify/functions/buffer';
+const BUF_URL = '/api/buffer';
+const KBSESS = 'smartdesk-buffer-session', KBPEND = 'smartdesk-buffer-pending';
 const BUF_SERVICE = {instagram:'instagram', facebook:'facebook', linkedin:'linkedin', gbp:'googlebusiness'};
 const SERVICE_NAME = {instagram:'Instagram', facebook:'Facebook', linkedin:'LinkedIn', googlebusiness:'Google Business', bluesky:'Bluesky', mastodon:'Mastodon', pinterest:'Pinterest', threads:'Threads', tiktok:'TikTok', youtube:'YouTube', twitter:'X', startPage:'Start Page'};
 let BUF = lsJSON('smartdesk-buffer') || {};
@@ -1027,16 +1028,77 @@ BUF.channels = Array.isArray(BUF.channels) ? BUF.channels : [];
 BUF.pick = BUF.pick || {};
 let bufBusy = false, bufErr = '';
 function saveBuf(){ lsSet('smartdesk-buffer', JSON.stringify(BUF)); }
-async function bufCall(method, query, body){
+const bufSession = () => lsGet(KBSESS);
+function lsDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
+/* Calls run one at a time: Buffer refresh tokens are single-use, so each reply's new session must be saved before the next call. */
+let bufQueue = Promise.resolve();
+function bufCall(method, query, body){
+  const run = () => bufCallNow(method, query, body);
+  const p = bufQueue.then(run, run);
+  bufQueue = p.catch(() => {});
+  return p;
+}
+async function bufCallNow(method, query, body){
   const headers = {'content-type':'application/json'};
-  const pass = lsGet('smartdesk-pass'); if (pass) headers['x-smartdesk-pass'] = pass;
+  const sess = bufSession();
+  if (sess) headers['x-buffer-session'] = sess;
+  else { const pass = lsGet('smartdesk-pass'); if (pass) headers['x-smartdesk-pass'] = pass; }
   let r;
   try { r = await fetch(BUF_URL + (query ? '?' + query : ''), {method, headers, body: body ? JSON.stringify(body) : undefined}); }
   catch(e){ throw new Error('Could not reach the server. Check your connection, and open the app from your Netlify link.'); }
   let j = null; try { j = await r.json(); } catch(e){}
+  if (j && j.session) lsSet(KBSESS, j.session);
   if (r.status === 404 && !j) throw new Error('The Buffer connection only works on your Netlify site.');
+  if (j && j.code === 'reconnect' && sess){ lsDel(KBSESS); BUF.channels = []; saveBuf(); }
   if (!r.ok || !j) throw new Error((j && j.error) || `Server error (${r.status})`);
   return j;
+}
+async function bufStatus(){
+  try { const r = await fetch(BUF_URL + '?action=status'); if (r.ok){ BUF.status = await r.json(); saveBuf(); render(); } } catch(e){}
+}
+async function bufConnect(){
+  bufBusy = true; bufErr = ''; render();
+  try { const j = await bufCall('GET', 'action=auth-start'); lsSet(KBPEND, String(Date.now())); location.href = j.url; return; }
+  catch(e){ bufErr = e.message; }
+  bufBusy = false; render();
+}
+function bufDisconnect(){
+  if (!confirm('Disconnect Buffer on this device? To remove SmartDesk from your Buffer account completely, also revoke it in Buffer under Settings → API.')) return;
+  lsDel(KBSESS); BUF.channels = []; BUF.pick = {}; saveBuf(); render(); toast('Buffer disconnected');
+}
+/* Back from Buffer sign-in: the server sends us to /#buffer-session=... or /#buffer-error=... */
+function bufReturn(){
+  const h = location.hash || '';
+  const m = h.match(/^#buffer-(session|error)=(.*)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const started = +lsGet(KBPEND) || 0; lsDel(KBPEND);
+  view = 'settings'; secOpen.social = true;
+  if (m[1] === 'error'){ bufErr = decodeURIComponent(m[2]); return; }
+  if (Date.now() - started > 30*60000 && !confirm('Connect the Buffer account you just signed in to?')) return;
+  lsSet(KBSESS, m[2]); BUF.channels = []; BUF.pick = {}; saveBuf();
+  bufLoad();
+}
+function socialCard(){
+  const sess = !!bufSession(), st = BUF.status || {};
+  const owner = !sess && BUF.channels.length > 0;
+  const list = BUF.channels.map(c => { const s = c.isDisconnected ? 'Reconnect it in Buffer' : c.isLocked ? 'Locked on your Buffer plan' : 'Ready to post';
+    return `<div class="row-head" style="margin:8px 0"><span><b>${esc(chName(c))}</b><br><span class="muted">${esc(SERVICE_NAME[c.service] || c.service)} · ${s}</span></span></div>`; }).join('');
+  const intro = sess ? 'Connected to your Buffer account. These are the social accounts you can post to. Add or remove accounts in Buffer, then reload.'
+    : owner ? "Using the app owner's Buffer account. Connect your own Buffer to post to your accounts instead."
+    : 'SmartDesk posts through Buffer. Connect your Buffer account, and SmartDesk can post to the Instagram, Facebook, LinkedIn and Google Business accounts you have in Buffer. WhatsApp Status can\'t be posted to automatically.';
+  const busy = bufBusy ? 'disabled' : '';
+  return `<div class="card"><h3>Social accounts</h3>
+    <p class="muted" style="margin:6px 0 10px">${intro}</p>
+    ${list}
+    ${bufErr ? `<div class="err">${esc(bufErr)}</div>` : ''}
+    ${sess
+      ? `<button class="btn soft block press" style="margin-top:10px" data-act="buf-load" ${busy}>${I('refresh',18)} ${bufBusy ? 'Loading…' : 'Reload accounts'}</button>
+         <button class="btn sm soft press" style="margin-top:10px" data-act="buf-disconnect">Disconnect Buffer</button>`
+      : `<button class="btn block press" style="margin-top:10px" data-act="buf-connect" ${busy}>${I('link',18)} ${bufBusy ? 'Opening Buffer…' : 'Connect with Buffer'}</button>
+         ${st.ownerKey ? `<button class="btn sm soft press" style="margin-top:10px" data-act="buf-load" ${busy}>${owner ? 'Reload owner accounts' : "Use the owner's Buffer"}</button>` : ''}
+         ${st.ownerKey && st.passRequired ? `<button class="btn sm soft press" style="margin-top:10px" data-act="buf-pass">${lsGet('smartdesk-pass') ? 'Change passcode' : 'Enter passcode'}</button>` : ''}`}
+  </div>`;
 }
 const usable = c => !c.isDisconnected && !c.isLocked;
 function bufChannelsFor(platform){ const s = BUF_SERVICE[platform]; return s ? BUF.channels.filter(c => c.service===s && usable(c)) : []; }
@@ -1242,7 +1304,7 @@ function postsView(){
   const none = postSpaces().length ? `Posts are for Personal and Business. Draft one for ${L==='work' ? 'a work space is not available' : 'this space'}?` : 'Turn on Personal or Business to post.';
   return `<div class="row-head"><h1>Posts</h1></div>
   <div class="addrow"><button class="btn sm press" data-act="sheet-compose">+ Draft post</button></div>
-  <p class="muted" style="margin:0 0 12px">${BUF.channels.some(usable) ? 'Tap Schedule in Buffer or Post now to send a post to your real accounts.' : 'To post to your real accounts, load your Buffer accounts in Settings.'}</p>
+  <p class="muted" style="margin:0 0 12px">${BUF.channels.some(usable) ? 'Tap Schedule in Buffer or Post now to send a post to your real accounts.' : 'To post to your real accounts, connect Buffer in Settings → Social accounts.'}</p>
   ${lensBar('posts')}
   <div class="seg">${seg}</div>
   ${cards || empty('posts', L==='work' ? `${nm('work')} has no posts. Choose All or Personal or Business.` : 'No posts here yet. Ask SmartDesk to draft one.', 'Ask SmartDesk', 'open-ask')}`;
@@ -1291,14 +1353,7 @@ function settings(){
   ${isOn('business') ? `<div class="card"><div class="row-head"><span><b>Business name</b><br><span class="muted">${esc(BIZ)}</span></span><button class="btn sm soft press" data-act="open-biz">Change</button></div></div>` : ''}
   ${remindCard()}${secRow('bin','Recently deleted', (S.trash||[]).length + ' deleted')}${secOpen.bin ? binCard() : ''}
   ${secRow('social','Social accounts (Buffer)', BUF.channels.filter(usable).length + ' connected')}
-  ${secOpen.social ? `<div class="card"><h3>Social accounts</h3>
-    <p class="muted" style="margin:6px 0 10px">SmartDesk posts through Buffer. Connect your Instagram, Facebook, LinkedIn or Google Business accounts in Buffer, then load them here. WhatsApp Status can't be posted to automatically.</p>
-    ${BUF.channels.map(c => { const st = c.isDisconnected ? 'Reconnect it in Buffer' : c.isLocked ? 'Locked on your Buffer plan' : 'Ready to post';
-      return `<div class="row-head" style="margin:8px 0"><span><b>${esc(chName(c))}</b><br><span class="muted">${esc(SERVICE_NAME[c.service] || c.service)} · ${st}</span></span></div>`; }).join('')}
-    ${bufErr ? `<div class="err">${esc(bufErr)}</div>` : ''}
-    <button class="btn ${BUF.channels.length ? 'soft' : ''} block press" style="margin-top:10px" data-act="buf-load" ${bufBusy?'disabled':''}>${I('refresh',18)} ${bufBusy ? 'Loading…' : BUF.channels.length ? 'Reload Buffer accounts' : 'Load my Buffer accounts'}</button>
-    <button class="btn sm soft press" style="margin-top:10px" data-act="buf-pass">${lsGet('smartdesk-pass') ? 'Change passcode' : 'Enter passcode'}</button>
-  </div>` : ''}
+  ${secOpen.social ? socialCard() : ''}
   <div class="card"><h3>Calendar file</h3><p class="muted" style="margin:6px 0 12px">Download your blocks and appointments as a calendar file. Open it on your phone to add them to your calendar, with their reminders. Make a new file after you change plans.</p>
     <button class="btn soft block press" data-act="export-ics">${I('link',18)} Export to calendar</button></div>
   <div class="card"><h3>Setup screen</h3><p class="muted" style="margin:6px 0 12px">Go back to the screen where you choose your spaces. Your data is kept.</p>
@@ -1903,6 +1958,8 @@ async function act(name, ds){
     case 'item': { const l = S.checklists.find(x=>x.id===ds.l); if (l){ const it = l.items[+ds.i]; it.d=!it.d; save(); render(); } return; }
     case 'filter': postFilter = ds.f; return render();
     case 'buf-load': return bufLoad();
+    case 'buf-connect': return bufConnect();
+    case 'buf-disconnect': return bufDisconnect();
     case 'buf-pass': {
       const v = prompt('Passcode for posting (the SMARTDESK_PASSCODE value set on Netlify). Leave empty to clear it.', lsGet('smartdesk-pass') || '');
       if (v === null) return;
@@ -2113,7 +2170,9 @@ if ('serviceWorker' in navigator && location.protocol==='https:' && !/claude\.ai
 
 (() => { const el = $('#toast'); let sx = null; el.addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, {passive:true}); el.addEventListener('touchend', e => { if (sx !== null && Math.abs(e.changedTouches[0].clientX - sx) > 50) hideUndo(); sx = null; }); })();
 
+bufReturn();
 render();
+if (location.protocol === 'https:') bufStatus();
 
 setInterval(checkReminders, 30000);
 checkReminders();

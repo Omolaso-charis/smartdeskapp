@@ -54,11 +54,18 @@ The app must be served over **HTTPS** for installing and offline use to work.
 
 ## Posting through Buffer
 
-Real posting goes through Buffer, by way of a Netlify Function (`netlify/functions/buffer.mjs`), so the API key stays on the server.
+Real posting goes through Buffer, by way of a Netlify Function (`netlify/functions/buffer.mjs`, served at `/api/buffer`). Buffer credentials stay on the server.
 
-1. In Buffer, connect your social accounts. Then make an API key in Buffer's API settings. Give it the `assets:write` and `assets:read` scopes if you want posts to include photos.
-2. In Netlify: Site configuration → Environment variables, add `BUFFER_API_KEY` with the key. Other names that start with `BUFFER` and contain `KEY` or `TOKEN` also work.
-3. Recommended: add `SMARTDESK_PASSCODE` with a passcode of your choice. Without it, anyone who finds your site's address can post to your accounts. Enter the same passcode in the app under Settings → Social accounts.
-4. Deploy from Git (Netlify Drop does not run functions), then open Settings → Social accounts → Load my Buffer accounts.
+### Each user connects their own Buffer (Connect with Buffer)
 
-Notes: Instagram posts need a photo. WhatsApp Status can't be posted to through Buffer. Editing or deleting a post in SmartDesk after it is sent does not change it in Buffer.
+1. In Buffer, under Settings → API, register an OAuth app. Set its redirect URI to `https://YOUR-SITE.netlify.app/api/buffer/callback` (use your real site address, and add your custom domain too if you have one).
+2. In Netlify → Site configuration → Environment variables, add `BUFFER_CLIENT_ID` and `BUFFER_CLIENT_SECRET` from that app, scoped to Functions (or all scopes). Redeploy.
+3. Each user opens Settings → Social accounts → **Connect with Buffer**, signs in to their own Buffer account and approves SmartDesk. Their posts go to the social accounts in their Buffer.
+
+The user's Buffer tokens are encrypted with the client secret and kept on their device; only the server can read them. Changing `BUFFER_CLIENT_SECRET` disconnects everyone, and they connect again. Disconnecting in the app removes the connection from that device; to revoke it fully, remove SmartDesk in Buffer's settings.
+
+### Optional: the owner's own Buffer key
+
+`BUFFER_API_KEY` (a personal key from Buffer → Settings → API) lets the app post to the owner's Buffer accounts without signing in. Anyone using "Use the owner's Buffer" posts to those accounts, so also set `SMARTDESK_PASSCODE` and enter it in the app.
+
+Notes: Deploy from Git (Netlify Drop does not run functions). Instagram posts need a photo. WhatsApp Status can't be posted to through Buffer. Editing or deleting a post in SmartDesk after it is sent does not change it in Buffer. On iPhone, an app added to the Home Screen keeps its storage apart from Safari, so if Buffer sign-in finishes in Safari, connect again from inside the app or use the app in Safari.
