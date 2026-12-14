@@ -1,4 +1,4 @@
-const CACHE = 'smartdesk-v6';
+const CACHE = 'smartdesk-v7';
 const SHELL = ['./','./index.html','./manifest.json','./favicon.svg','./icon-180.png','./icon-192.png','./icon-512.png','./icon-maskable-512.png','./favicon-32.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
@@ -6,7 +6,7 @@ self.addEventListener('activate', e => {
 });
 // Network first so updates show; cached copy when offline.
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+  if (e.request.method !== 'GET' || new URL(e.request.url).pathname.startsWith('/.netlify/')) return;
   e.respondWith(fetch(e.request).then(res => {
     const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {}); return res;
   }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html'))));
