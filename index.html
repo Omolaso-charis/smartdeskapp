@@ -251,6 +251,17 @@ const PLAT = {
   gbp:{n:'Google Business',lim:1500,bg:'#FEF3C7',fg:'#B45309'},
   linkedin:{n:'LinkedIn',lim:3000,bg:'#E0EEF7',fg:'#0A66C2'}
 };
+/* Platforms a space can add with "+ More". All of these can post through Buffer. */
+const EXTRA_PLAT = {
+  twitter:{n:'X (Twitter)',lim:280,bg:'#EEF1F5',fg:'#111827'},
+  threads:{n:'Threads',lim:500,bg:'#F1F1F4',fg:'#18181B'},
+  bluesky:{n:'Bluesky',lim:300,bg:'#E0F2FE',fg:'#0369A1'},
+  mastodon:{n:'Mastodon',lim:500,bg:'#EDE9FE',fg:'#5B21B6'},
+  pinterest:{n:'Pinterest',lim:500,bg:'#FEE2E2',fg:'#B91C1C'},
+  tiktok:{n:'TikTok',lim:2200,bg:'#F1F5F9',fg:'#0F172A'},
+  substack:{n:'Substack',lim:3000,bg:'#FFEDD5',fg:'#C2410C'}
+};
+Object.assign(PLAT, EXTRA_PLAT);
 const STATUS = {
   Draft:{bg:'#EEF1F5',fg:'#475569'},
   Scheduled:{bg:'#E6F4F1',fg:'#0F766E'},
@@ -391,6 +402,15 @@ if (S.weekStart && S.weekStart !== WEEK_START) {
 S.weekStart = WEEK_START;
 S.trash = S.trash || [];
 S.posts.forEach(p => { delete p.sending; });
+/* Extra platforms each space has added, and platforms the user typed in themselves */
+function loadPlats(){
+  S.extraPlat = S.extraPlat || {};
+  S.customPlat = Array.isArray(S.customPlat) ? S.customPlat : [];
+  S.customPlat.forEach(c => { PLAT[c.k] = {n:c.n, lim:3000, bg:'#EEF1F5', fg:'#334155', custom:true}; });
+}
+loadPlats();
+const platsFor = sp => [...((SPACES[sp] && SPACES[sp].platforms) || []), ...((S.extraPlat || {})[sp] || []).filter(k => PLAT[k])];
+function addPlat(sp, k){ const l = S.extraPlat[sp] = S.extraPlat[sp] || []; if (!platsFor(sp).includes(k)) l.push(k); }
 function pruneBin(){ const cut = Date.now() - 7*24*60*60*1000; S.trash = S.trash.filter(b => b.at >= cut); }
 pruneBin();
 const BIN_NAME = {section:'Section', item:'Task in section', todo:'To-do', event:'Calendar item', post:'Post'};
@@ -516,7 +536,12 @@ const byTime = (a,b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.tim
 const helloText = () => `Hi ${firstName()}! I'm your SmartDesk assistant. Tell me what to book, block, plan, add or post, and I'll show you a plan to confirm first.`;
 let chat = [{who:'bot', text: helloText()}];
 let draft = newDraft();
-function newDraft(){ return {space:'business', platform:'instagram', platforms:['instagram'], sameTime:true, times:{}, note:'', caption:'', when:'Fri 13 Nov, 17:00', image:null, busy:false}; }
+function newDraft(){ return {space:'business', platform:'instagram', platforms:['instagram'], sameTime:true, times:{}, note:'', caption:'', at:defaultAt(), image:null, busy:false}; }
+/* Post times are kept as local "YYYY-MM-DDTHH:MM" (p.at); p.when is the label shown on cards. */
+function atOf(d){ return `${localIso(d)}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; }
+function defaultAt(){ const d = new Date(); d.setHours(17,0,0,0); if (d - Date.now() < 30*60000) d.setDate(d.getDate()+1); return atOf(d); }
+function atLabel(at){ const d = new Date(at); return isNaN(d) ? '' : `${fullDate(localIso(d))}, ${at.slice(11,16)}`; }
+function postTime(p){ if (p.at){ const d = new Date(p.at); if (!isNaN(d)) return d; } return parseWhen(p.when); }
 function save(){ lsSet(KDATA, JSON.stringify(S)); }
 
 /* Items for one day as seen through a lens. Other spaces show as Busy unless shared in detail. */
@@ -611,7 +636,7 @@ function cleanAction(a){
   if (a.type==='create_post'){
     const sp = postSpaces().includes(a.space) ? a.space : postSpaces()[0];
     if (!sp || !isIso(a.day)) return null;
-    const platform = SPACES[sp].platforms.includes(a.platform) ? a.platform : SPACES[sp].platforms[0];
+    const platform = (platsFor(sp).includes(a.platform) || EXTRA_PLAT[a.platform]) ? a.platform : platsFor(sp)[0];
     return {type:a.type,space:sp,platform,day:a.day,note:String(a.note||'').slice(0,200),caption:String(a.caption||'').slice(0,2200)};
   }
   if (!isIso(a.day) || !TIME_OK.test(String(a.time||''))) return null;
@@ -693,7 +718,7 @@ function template(note, platform, sp='business'){
   const fallback = sp==='personal' ? 'A little update from my week' : `Something new is happening at ${BIZ}`;
   const n = cap((note||'').trim()) || fallback;
   const set = TPL[sp] || TPL.business;
-  const f = set[platform] || Object.values(set)[0];
+  const f = set[platform] || set.facebook || Object.values(set)[0];
   return f(n);
 }
 function stripWhen(s){
@@ -920,11 +945,11 @@ function parse(text){
   if (rem) return rem;
 
   const taskish = /\b(task|to-?do|remind me to|reminder to)\b/.test(t);
-  if (!taskish && /\b(post|draft|caption)\b|instagram|facebook|whatsapp|google|linkedin/.test(t)){
+  if (!taskish && /\b(post|draft|caption|tweet)\b|instagram|facebook|whatsapp|google|linkedin|twitter|threads|bluesky|mastodon|pinterest|tiktok|substack/.test(t)){
     const sp = postSpaces().includes(space) ? space : postSpaces()[0];
     if (!sp) return {reply:'Posts need Personal or Business turned on in Settings.', actions:[]};
-    let platform = /instagram/.test(t)?'instagram':/facebook/.test(t)?'facebook':/linkedin/.test(t)?'linkedin':/google/.test(t)?'gbp':'whatsapp';
-    if (!SPACES[sp].platforms.includes(platform)) platform = SPACES[sp].platforms[0];
+    let platform = /instagram/.test(t)?'instagram':/facebook/.test(t)?'facebook':/linkedin/.test(t)?'linkedin':/google/.test(t)?'gbp':/twitter|tweet/.test(t)?'twitter':/threads/.test(t)?'threads':/bluesky/.test(t)?'bluesky':/mastodon/.test(t)?'mastodon':/pinterest/.test(t)?'pinterest':/tiktok/.test(t)?'tiktok':/substack/.test(t)?'substack':'whatsapp';
+    if (!platsFor(sp).includes(platform) && !EXTRA_PLAT[platform]) platform = platsFor(sp)[0];
     const note = clean.replace(/^.*?\b(about|for)\s+/i,'').replace(spaceWordRe(),'').replace(/\s+(for|to|in)\s*$/i,'').replace(/\s+/g,' ').trim();
     return {reply:"Here's the post I'll add as a draft.", actions:[{type:'create_post',space:sp,platform,day,note}]};
   }
@@ -1014,15 +1039,15 @@ function applyAction(a){
     if (!l){ l = {id:uid(),space:a.space,title:a.section,items:[],recurring:false}; S.checklists.push(l); }
     l.items.push({t:a.text,d:false}); return `Added to ${l.title}`;
   }
-  if (a.type==='create_post'){ S.posts.push({id:uid(),space:a.space,platform:a.platform,caption:a.caption||template(a.note,a.platform,a.space),when:`${fullDate(a.day)}, 17:00`,status:'Draft'}); return 'Post draft saved'; }
+  if (a.type==='create_post'){ addPlat(a.space, a.platform); S.posts.push({id:uid(),space:a.space,platform:a.platform,caption:a.caption||template(a.note,a.platform,a.space),at:a.day+'T17:00',when:`${fullDate(a.day)}, 17:00`,status:'Draft'}); return 'Post draft saved'; }
   return 'Done';
 }
 
 /* ---------- Buffer (real posting through the Netlify function) ---------- */
 const BUF_URL = '/api/buffer';
 const KBSESS = 'smartdesk-buffer-session', KBPEND = 'smartdesk-buffer-pending';
-const BUF_SERVICE = {instagram:'instagram', facebook:'facebook', linkedin:'linkedin', gbp:'googlebusiness'};
-const SERVICE_NAME = {instagram:'Instagram', facebook:'Facebook', linkedin:'LinkedIn', googlebusiness:'Google Business', bluesky:'Bluesky', mastodon:'Mastodon', pinterest:'Pinterest', threads:'Threads', tiktok:'TikTok', youtube:'YouTube', twitter:'X', startPage:'Start Page'};
+const BUF_SERVICE = {instagram:'instagram', facebook:'facebook', linkedin:'linkedin', gbp:'googlebusiness', whatsapp:'whatsapp', twitter:'twitter', threads:'threads', bluesky:'bluesky', mastodon:'mastodon', pinterest:'pinterest', tiktok:'tiktok', substack:'substack'};
+const SERVICE_NAME = {instagram:'Instagram', facebook:'Facebook', linkedin:'LinkedIn', googlebusiness:'Google Business', whatsapp:'WhatsApp', substack:'Substack', bluesky:'Bluesky', mastodon:'Mastodon', pinterest:'Pinterest', threads:'Threads', tiktok:'TikTok', youtube:'YouTube', twitter:'X', startPage:'Start Page'};
 let BUF = lsJSON('smartdesk-buffer') || {};
 BUF.channels = Array.isArray(BUF.channels) ? BUF.channels : [];
 BUF.pick = BUF.pick || {};
@@ -1086,7 +1111,7 @@ function socialCard(){
     return `<div class="row-head" style="margin:8px 0"><span><b>${esc(chName(c))}</b><br><span class="muted">${esc(SERVICE_NAME[c.service] || c.service)} · ${s}</span></span></div>`; }).join('');
   const intro = sess ? 'Connected to your Buffer account. These are the social accounts you can post to. Add or remove accounts in Buffer, then reload.'
     : owner ? "Using the app owner's Buffer account. Connect your own Buffer to post to your accounts instead."
-    : 'SmartDesk posts through Buffer. Connect your Buffer account, and SmartDesk can post to the Instagram, Facebook, LinkedIn and Google Business accounts you have in Buffer. WhatsApp Status can\'t be posted to automatically.';
+    : 'SmartDesk posts through Buffer. Connect your Buffer account, and SmartDesk can post to the accounts you have there: Instagram, Facebook, LinkedIn, X, Threads, Substack and more.';
   const busy = bufBusy ? 'disabled' : '';
   return `<div class="card"><h3>Social accounts</h3>
     <p class="muted" style="margin:6px 0 10px">${intro}</p>
@@ -1125,26 +1150,51 @@ async function bufSend(p, now, channelId){
   const list = bufChannelsFor(p.platform);
   if (!list.length) return toast(`Connect ${PLAT[p.platform].n} in Buffer, then reload accounts in Settings`);
   const key = p.space + ':' + p.platform;
+  if (!channelId && BUF.pick[key] === 'none') return toast(`${PLAT[p.platform].n} isn't linked to ${nm(p.space)}. Edit the post to link an account.`, 5000);
   let ch = list.find(c => c.id === (channelId || BUF.pick[key]));
   if (!ch && list.length === 1) ch = list[0];
   if (!ch) return openSheet({type:'bufpick', postId:p.id, now});
   BUF.pick[key] = ch.id; saveBuf();
-  let mode = now ? 'now' : 'queue', dueAt;
+  let queue = false;
   if (!now){
-    const d = parseWhen(p.when);
-    if (d && d > new Date(Date.now() + 60000)){ mode = 'schedule'; dueAt = d.toISOString(); }
-    else if (d && !confirm(`${p.when} has already passed.\n\nOK adds it to your Buffer queue instead. Cancel lets you edit the time first.`)) return;
+    const d = postTime(p);
+    if (d && d <= new Date(Date.now() + 60000)){
+      if (!confirm(`${p.when} has already passed.\n\nOK adds it to your Buffer queue instead. Cancel lets you edit the time first.`)) return;
+      queue = true;
+    }
   }
   if (now && !confirm(`Post this to ${chName(ch)} on ${SERVICE_NAME[ch.service]||ch.service} now?`)) return;
   p.sending = true; render();
   try {
-    const r = await bufCall('POST', '', {channelId:ch.id, orgId:ch.organizationId, service:ch.service, text:p.caption, mode, dueAt, image:p.image||undefined});
-    p.buf = {id:r.id, ch:ch.id, at:r.dueAt || dueAt || null, reminder:!!r.reminder};
-    if (now){ p.status = 'Posted'; p.when = 'Sent through Buffer'; }
-    else { p.status = 'Scheduled'; p.when = r.dueAt ? whenLabel(new Date(r.dueAt)) : (dueAt ? p.when : 'Next slot in your Buffer queue'); }
+    const r = await bufPush(p, ch, now, queue);
     toast(now ? 'Sent to Buffer to post now' : r.reminder ? 'Scheduled in Buffer. It will remind you to post' : 'Scheduled in Buffer');
   } catch(e){ toast(e.message, 7000); }
   delete p.sending; save(); render();
+}
+/* The Buffer call itself. Uses the post's time unless now or queue is set. Throws with Buffer's message on failure. */
+async function bufPush(p, ch, now, queue){
+  let mode = now ? 'now' : 'queue', dueAt;
+  if (!now && !queue){ const d = postTime(p); if (d && d > new Date(Date.now() + 60000)){ mode = 'schedule'; dueAt = d.toISOString(); } }
+  const r = await bufCall('POST', '', {channelId:ch.id, orgId:ch.organizationId, service:ch.service, text:p.caption, mode, dueAt, image:p.image||undefined});
+  p.buf = {id:r.id, ch:ch.id, at:r.dueAt || dueAt || null, reminder:!!r.reminder};
+  if (now){ p.status = 'Posted'; p.when = 'Sent through Buffer'; }
+  else {
+    p.status = 'Scheduled';
+    if (r.dueAt){ p.at = atOf(new Date(r.dueAt)); p.when = atLabel(p.at); }
+    else if (!dueAt) p.when = 'Next slot in your Buffer queue';
+  }
+  return r;
+}
+/* Which Buffer account a platform in a space will post to: {ch} when settled, {choices} when there are several, or {none: reason}. */
+function bufDest(space, k){
+  if (!BUF_SERVICE[k]) return {none:'Not on Buffer. Saved as a draft for you to post.'};
+  if (!BUF.channels.length) return {none:'Buffer is not connected. Saved as a draft.'};
+  const list = bufChannelsFor(k);
+  if (!list.length) return {none:`No ${PLAT[k].n} account in your Buffer. Saved as a draft.`};
+  const key = space + ':' + k;
+  if (BUF.pick[key] === 'none') return {none:`Not linked to ${nm(space)}. Saved as a draft.`, off:true, list};
+  const ch = list.find(c => c.id === BUF.pick[key]) || list[0];
+  return {ch, choices: list.length > 1 ? list : null};
 }
 
 /* ---------- Toast ---------- */
@@ -1288,7 +1338,7 @@ function postsView(){
   const list = S.posts.filter(p => isOn(p.space) && (L==='all' || p.space===L) && (postFilter==='all' || p.status===postFilter));
   const cards = list.map(p => {
     const pl = PLAT[p.platform] || PLAT.instagram, st = STATUS[p.status] || STATUS.Draft;
-    const canBuf = !p.buf && p.status !== 'Posted' && bufChannelsFor(p.platform).length;
+    const canBuf = !p.buf && p.status !== 'Posted' && !!bufDest(p.space, p.platform).ch;
     const next = p.sending ? `<button class="btn sm soft" disabled>Sending to Buffer…</button>`
       : canBuf ? `<button class="btn sm press" data-act="buf-send" data-id="${p.id}">Schedule in Buffer</button><button class="btn sm soft press" data-act="buf-now" data-id="${p.id}">Post now</button>`
       : p.buf ? ''
@@ -1356,17 +1406,17 @@ function settings(){
   ${secOpen.social ? socialCard() : ''}
   <div class="card"><h3>Calendar file</h3><p class="muted" style="margin:6px 0 12px">Download your blocks and appointments as a calendar file. Open it on your phone to add them to your calendar, with their reminders. Make a new file after you change plans.</p>
     <button class="btn soft block press" data-act="export-ics">${I('link',18)} Export to calendar</button></div>
-  <div class="card"><h3>Setup screen</h3><p class="muted" style="margin:6px 0 12px">Go back to the screen where you choose your spaces. Your data is kept.</p>
-    <button class="btn soft block press" data-act="show-welcome">${I('home',18)} Choose spaces again</button></div>
-  <div class="card"><h3>Demo</h3><p class="muted" style="margin:6px 0 12px">Sample data for demonstration. Data is saved on this device only. Posts reach real accounts only when you send them through Buffer.</p>
-    <button class="btn soft block press" data-act="reset">${I('refresh',18)} Reset demo data</button></div>
   <p class="muted" style="text-align:center">SmartDesk demo · v4 (spaces)</p>`;
 }
 
 const VIEWS = {signup, welcome, calendar, tasks, posts:postsView, settings};
 
 /* ---------- Sheets ---------- */
-const dayPills = s => weekOf(s.day || TODAY).map(d=>`<button class="pill ${d===s.day?'on':''}" data-act="sf" data-k="day" data-v="${d}">${dName(d).slice(0,3)} ${dNum(d)}</button>`).join('');
+const dayPills = s => { const d0 = s.day || TODAY;
+  return `<button class="pill" data-act="sf" data-k="day" data-v="${addDays(d0,-7)}" aria-label="Previous week">‹</button>`
+    + weekOf(d0).map(d=>`<button class="pill ${d===s.day?'on':''}" data-act="sf" data-k="day" data-v="${d}">${dName(d).slice(0,3)} ${dNum(d)}</button>`).join('')
+    + `<button class="pill" data-act="sf" data-k="day" data-v="${addDays(d0,7)}" aria-label="Next week">›</button>`
+    + `<input type="date" class="field" data-sheet-day aria-label="Pick any date" value="${d0}" style="width:auto;padding:4px 8px;min-height:0;height:34px;font-size:13px">`; };
 const spacePills = s => active().map(k=>`<button class="pill ${k===s.space?'on':''}" data-act="sf" data-k="space" data-v="${k}">${nm(k)}</button>`).join('');
 const visPills = s => `<div class="pills">${[['busy','Show as busy'],['details','Show details']].map(([k,l])=>`<button class="pill ${k===s.vis?'on':''}" data-act="sf" data-k="vis" data-v="${k}">${l}</button>`).join('')}</div>`;
 const timePills = (s, key) => `<div class="pills">${SLOTS.map(t=>`<button class="pill ${t===s[key]?'on':''}" data-act="sf" data-k="${key}" data-v="${t}">${t}</button>`).join('')}</div>`;
@@ -1550,7 +1600,7 @@ const SHEETS = {
   },
   compose(){
     if (!postSpaces().includes(draft.space)) draft.space = postSpaces()[0] || 'personal';
-    const avail = SPACES[draft.space].platforms;
+    const avail = platsFor(draft.space);
     if (!draft.platforms || !draft.platforms.length) draft.platforms = [draft.platform];
     draft.platforms = draft.platforms.filter(k => avail.includes(k));
     if (!draft.platforms.length) draft.platforms = [avail[0]];
@@ -1559,17 +1609,41 @@ const SHEETS = {
     const multi = !draft.editId, sel = draft.platforms;
     const sp = postSpaces().map(k=>`<button class="pill ${k===draft.space?'on':''}" data-act="dsp" data-v="${k}">${nm(k)}</button>`).join('');
     const pills = avail.map(k => { const on = multi ? sel.includes(k) : k===draft.platform;
-      return `<button class="pill ${on?'on':''}" data-act="${multi?'plat-toggle':'plat'}" data-v="${k}">${PLAT[k].n}</button>`; }).join('');
+      return `<button class="pill ${on?'on':''}" data-act="${multi?'plat-toggle':'plat'}" data-v="${k}">${esc(PLAT[k].n)}</button>`; }).join('')
+      + `<button class="pill" data-act="plat-more" aria-expanded="${draft.more?'true':'false'}">${draft.more ? '− Less' : '+ More'}</button>`;
+    const base = SPACES[draft.space].platforms;
+    const extras = [...Object.keys(EXTRA_PLAT), ...S.customPlat.map(c => c.k)].filter(k => !base.includes(k));
+    const morePanel = !draft.more ? '' : `<div class="card" style="margin:10px 0 0;padding:12px">
+      <div class="muted">Add platforms to ${esc(nm(draft.space))}. Tap again to remove.</div>
+      <div class="pills" style="margin-top:8px">${extras.map(k => { const on = avail.includes(k);
+        return `<button class="pill ${on?'on':''}" data-act="plat-add" data-v="${k}">${on?'✓ ':'+ '}${esc(PLAT[k].n)}</button>`; }).join('')}</div>
+      <div style="display:flex;gap:8px;margin-top:10px"><input class="field" id="plat-custom" maxlength="24" placeholder="Another one, e.g. Telegram" style="flex:1"><button class="btn sm press" data-act="plat-custom">Add</button></div>
+      <p class="muted" style="margin:8px 0 0;font-size:12px">The listed platforms can post through Buffer once you connect them there. Ones you type yourself are saved as drafts for you to post.</p></div>`;
+    const minDate = TODAY;
+    const picker = k => { const at = (k && draft.times[k]) || draft.at;
+      return `<div style="display:flex;gap:8px;margin-top:8px"><input class="field" type="date" min="${minDate}" data-at="date" data-k="${k||''}" value="${at.slice(0,10)}" aria-label="Date" style="flex:1.3"><input class="field" type="time" data-at="time" data-k="${k||''}" value="${at.slice(11,16)}" aria-label="Time" style="flex:1"></div>`; };
     const timing = !multi
-      ? `<span class="lbl">Publish time</span><input class="field" data-bind="when" value="${esc(draft.when)}">`
+      ? `<span class="lbl">Publish time</span>${picker('')}`
       : `<span class="lbl">Publish time</span>
         <div class="row-head"><span class="muted">Same time for all platforms</span><button class="btn sm ${draft.sameTime?'':'soft'} press" data-act="same-time">${draft.sameTime?'On':'Off'}</button></div>
-        ${draft.sameTime
-          ? `<input class="field" style="margin-top:8px" data-bind="when" value="${esc(draft.when)}">`
-          : sel.map(k => `<div class="muted" style="margin-top:10px">${PLAT[k].n}</div><input class="field" data-time="${k}" value="${esc(draft.times[k] || draft.when)}">`).join('')}`;
+        ${draft.sameTime ? picker('') : sel.map(k => `<div class="muted" style="margin-top:10px">${esc(PLAT[k].n)}</div>${picker(k)}`).join('')}`;
+    /* Where each picked platform goes, for the space being posted as */
+    const destSel = multi ? sel : [draft.platform];
+    const dests = destSel.map(k => ({k, ...bufDest(draft.space, k)}));
+    const toBuf = dests.filter(d => d.ch).length;
+    const spName = esc(nm(draft.space));
+    const destRows = dests.map(d => d.none
+      ? `<div style="margin:8px 0"><b>${esc(PLAT[d.k].n)}</b><br><span class="muted">${esc(d.none)}</span>
+          ${d.off ? `<div class="pills" style="margin-top:6px">${d.list.map(c => `<button class="pill" data-act="dest-pick" data-k="${d.k}" data-ch="${esc(c.id)}">Use ${esc(chName(c))}</button>`).join('')}</div>` : ''}</div>`
+      : `<div style="margin:8px 0"><b>${esc(PLAT[d.k].n)}</b> <span class="muted">→ ${esc(chName(d.ch))}</span>
+          <div class="pills" style="margin-top:6px">${d.choices ? d.choices.map(c => `<button class="pill ${c.id===d.ch.id?'on':''}" data-act="dest-pick" data-k="${d.k}" data-ch="${esc(c.id)}">${esc(chName(c))}</button>`).join('') : ''}<button class="pill" data-act="dest-pick" data-k="${d.k}" data-ch="none">Don't use for ${spName}</button></div></div>`).join('');
+    const destCard = `<span class="lbl">Posts to (${esc(nm(draft.space))})</span><div class="card" style="margin:0;padding:10px 12px">${destRows}
+      ${!BUF.channels.length ? `<button class="btn sm soft press" style="margin-top:4px" data-act="go-social">Connect Buffer</button>` : ''}</div>`;
+    const inBuf = draft.editId && (S.posts.find(x => x.id===draft.editId) || {}).buf;
+    const mainLbl = inBuf ? 'Save changes' : toBuf ? (toBuf > 1 ? `Schedule ${toBuf} posts in Buffer` : 'Schedule in Buffer') : 'Save draft';
     return `<h3>${draft.editId ? 'Edit post' : 'New post'}</h3><p class="muted">${multi ? 'Write once, pick platforms, then schedule them all together or at different times.' : 'Edit the caption, preview and schedule. Posts go to Personal or Business.'}</p>
     <span class="lbl">Post as</span><div class="pills">${sp}</div>
-    <span class="lbl">${multi ? 'Platforms (tap to pick one or more)' : 'Platform'}</span><div class="pills">${pills}</div>
+    <span class="lbl">${multi ? 'Platforms (tap to pick one or more)' : 'Platform'}</span><div class="pills">${pills}</div>${morePanel}
     <span class="lbl">What's it about?</span><input class="field" data-bind="note" value="${esc(draft.note)}" placeholder="e.g. weekend discount on treatments">
     <button class="btn soft press" style="margin-top:10px" data-act="draft-ai" ${draft.busy?'disabled':''}>${I('spark',17)} ${draft.busy?'Writing…':'Write caption'}</button>
     <span class="lbl">Photo (optional)</span>
@@ -1579,7 +1653,10 @@ const SHEETS = {
     <div class="muted" id="cnt" style="margin-top:6px">${capCount()}</div>
     <span class="lbl">Preview</span><div class="previews" id="pvs">${previews()}</div>
     ${timing}
-    <button class="btn block press" style="margin-top:18px" data-act="save-post">${multi && sel.length>1 ? `Schedule to ${sel.length} platforms` : 'Schedule post'}</button>`;
+    ${inBuf ? '<p class="muted" style="margin:10px 0 0">This post is already in Buffer. Changes here are not sent to Buffer.</p>' : destCard}
+    ${draft.err ? `<div class="err">${esc(draft.err)}</div>` : ''}
+    <button class="btn block press" style="margin-top:18px" data-act="save-post">${mainLbl}</button>
+    ${!inBuf && toBuf ? `<button class="btn soft block press" style="margin-top:8px" data-act="save-post" data-draft="1">Save as draft</button>` : ''}`;
   },
   bufpick(){
     const p = S.posts.find(x => x.id===sheet.postId);
@@ -1996,7 +2073,7 @@ async function act(name, ds){
       return;
     }
     case 'twoway': S.sync.twoWay = !S.sync.twoWay; save(); return render();
-    case 'reset': S = seedAll(); chat = [{who:'bot',text:helloText()}]; calDay = TODAY; postFilter='all'; save(); render(); return toast('Demo data reset');
+    case 'reset': S = seedAll(); loadPlats(); chat = [{who:'bot',text:helloText()}]; calDay = TODAY; postFilter='all'; save(); render(); return toast('Demo data reset');
 
     case 'week': calDay = addDays(calDay, 7*(+ds.n)); return render();
     case 'today-cal': calDay = TODAY; return render();
@@ -2005,12 +2082,13 @@ async function act(name, ds){
     case 'voice': return startVoice();
     case 'edit-post': {
       const p = S.posts.find(x=>x.id===ds.id); if (!p) return;
-      draft = {space:p.space, platform:p.platform, platforms:[p.platform], sameTime:true, times:{}, note:'', caption:p.caption, when:p.when, image:p.image||null, busy:false, editId:p.id};
+      const pt0 = postTime(p);
+      draft = {space:p.space, platform:p.platform, platforms:[p.platform], sameTime:true, times:{}, note:'', caption:p.caption, at: pt0 ? atOf(pt0) : defaultAt(), image:p.image||null, busy:false, editId:p.id};
       return openSheet({type:'compose'});
     }
-    case 'sheet-booking': return openSheet({type:'booking',mode:ds.mode||'owner',day:TODAY,slot:null,service:'Silk press',name:'',phone:'',err:''});
-    case 'sheet-event': return openSheet({type:'event',space:defSpace(),day:ds.day||TODAY,time:'18:00',vis:'busy',title:'',err:''});
-    case 'sheet-block': return openSheet({type:'block',space:defSpace(),day:ds.day||TODAY,time:'09:00',vis:'busy',title:'',remind:'none'});
+    case 'sheet-booking': return openSheet({type:'booking',mode:ds.mode||'owner',day:ds.day||calDay,slot:null,service:'Silk press',name:'',phone:'',err:''});
+    case 'sheet-event': return openSheet({type:'event',space:defSpace(),day:ds.day||calDay,time:'18:00',vis:'busy',title:'',err:''});
+    case 'sheet-block': return openSheet({type:'block',space:defSpace(),day:ds.day||calDay,time:'09:00',vis:'busy',title:'',remind:'none'});
     case 'sheet-task': return openSheet({type:'task',space:defSpace(),text:'',due:'Today',err:''});
     case 'sheet-compose': draft = newDraft(); draft.space = postSpaces().includes(defSpace()) ? defSpace() : (postSpaces()[0] || 'personal'); return openSheet({type:'compose'});
     case 'sheet-sync': return openSheet({type:'sync',step:'choose'});
@@ -2073,7 +2151,24 @@ async function act(name, ds){
     case 'plat': draft.platform = ds.v; return renderSheet();
     case 'dsp': draft.space = ds.v; draft.platforms = [SPACES[draft.space].platforms[0]]; draft.platform = draft.platforms[0]; return renderSheet();
     case 'plat-toggle': { const k = ds.v; if (draft.platforms.includes(k)){ if (draft.platforms.length > 1) draft.platforms = draft.platforms.filter(x => x!==k); } else draft.platforms.push(k); if (!draft.platforms.includes(draft.platform)) draft.platform = draft.platforms[0]; return renderSheet(); }
-    case 'same-time': { draft.sameTime = !draft.sameTime; if (!draft.sameTime) draft.platforms.forEach(k => { if (!draft.times[k]) draft.times[k] = draft.when; }); return renderSheet(); }
+    case 'plat-more': draft.more = !draft.more; return renderSheet();
+    case 'plat-add': {
+      const k = ds.v, sp = draft.space, l = S.extraPlat[sp] = S.extraPlat[sp] || [];
+      if (l.includes(k)){ S.extraPlat[sp] = l.filter(x => x !== k); draft.platforms = draft.platforms.filter(x => x !== k); }
+      else { l.push(k); if (draft.editId) draft.platform = k; else if (!draft.platforms.includes(k)) draft.platforms.push(k); }
+      save(); return renderSheet();
+    }
+    case 'plat-custom': {
+      const inp = $('#plat-custom'), name = (inp && inp.value || '').replace(/\s+/g,' ').trim().slice(0,24);
+      if (!name) return inp && inp.focus();
+      const low = name.toLowerCase().replace(/[^a-z0-9]/g,'');
+      let k = Object.keys(PLAT).find(x => x === low || PLAT[x].n.toLowerCase().replace(/[^a-z0-9]/g,'') === low || (x === 'twitter' && low === 'x'));
+      if (!k){ k = 'c_' + (low || uid()); S.customPlat.push({k, n:name}); PLAT[k] = {n:name, lim:3000, bg:'#EEF1F5', fg:'#334155', custom:true}; }
+      addPlat(draft.space, k);
+      if (draft.editId) draft.platform = k; else if (!draft.platforms.includes(k)) draft.platforms.push(k);
+      save(); return renderSheet();
+    }
+    case 'same-time': { draft.sameTime = !draft.sameTime; if (!draft.sameTime) draft.platforms.forEach(k => { if (!draft.times[k]) draft.times[k] = draft.at; }); return renderSheet(); }
     case 'clear-image': draft.image = null; return renderSheet();
     case 'draft-ai': {
       draft.busy = true; renderSheet();
@@ -2093,20 +2188,45 @@ async function act(name, ds){
       if (sheet && sheet.type==='compose') renderSheet();
       return;
     }
+    case 'dest-pick': BUF.pick[draft.space + ':' + ds.k] = ds.ch; saveBuf(); return renderSheet();
+    case 'go-social': closeSheet(); view = 'settings'; secOpen.social = true; return render();
     case 'save-post': {
       if (!draft.caption.trim()) draft.caption = template(draft.note, draft.platform, draft.space);
-      if (draft.editId){ const p = S.posts.find(x=>x.id===draft.editId); if (p) Object.assign(p,{space:draft.space,platform:draft.platform,caption:draft.caption,when:draft.when,image:draft.image||null}); }
-      else {
-        const sel = (draft.platforms || []).filter(k => SPACES[draft.space].platforms.includes(k));
-        if (!sel.length) return toast('Pick at least one platform');
+      const asDraft = ds.draft === '1';
+      const atFor = k => (!draft.editId && !draft.sameTime && draft.times[k]) || draft.at;
+      const sel = draft.editId ? [draft.platform] : (draft.platforms || []).filter(k => platsFor(draft.space).includes(k));
+      if (!sel.length) return toast('Pick at least one platform');
+      const bad = sel.find(k => isNaN(new Date(atFor(k))));
+      if (bad){ draft.err = 'Pick a date and time.'; return renderSheet(); }
+      const past = sel.find(k => bufDest(draft.space, k).ch && new Date(atFor(k)) <= new Date(Date.now() + 60000));
+      const editing = draft.editId && S.posts.find(x=>x.id===draft.editId);
+      if (!asDraft && past && !(editing && editing.buf)){ draft.err = `The time for ${PLAT[past].n} has passed. Pick a later time.`; return renderSheet(); }
+      draft.err = '';
+      let posts;
+      if (draft.editId){
+        if (!editing) return closeSheet();
+        Object.assign(editing, {space:draft.space, platform:draft.platform, caption:draft.caption, at:draft.at, when:atLabel(draft.at), image:draft.image||null});
+        posts = [editing];
+      } else {
         const grp = uid();
-        sel.forEach(k => S.posts.push({id:uid(), grp, space:draft.space, platform:k, caption:draft.caption, when: draft.sameTime ? draft.when : (draft.times[k] || draft.when), status:'Scheduled', image:draft.image||null}));
+        posts = sel.map(k => { const at = atFor(k); return {id:uid(), grp, space:draft.space, platform:k, caption:draft.caption, at, when:atLabel(at), status:'Draft', image:draft.image||null}; });
+        S.posts.push(...posts);
       }
-      const count = draft.editId ? 1 : (draft.platforms || []).length;
-      const inBuf = draft.editId && (S.posts.find(x=>x.id===draft.editId) || {}).buf;
       save(); closeSheet(); postFilter='all'; view='posts'; render();
-      if (inBuf) return toast('Saved here only. Make the same change in Buffer.', 5000);
-      return toast(count > 1 ? `Saved ${count} posts. Send them with Schedule in Buffer` : BUF.channels.some(usable) ? 'Saved. Send it with Schedule in Buffer' : 'Post saved');
+      if (editing && editing.buf) return toast('Saved here only. Make the same change in Buffer.', 5000);
+      /* Send the ones that have a Buffer account; the rest stay as drafts */
+      const send = asDraft ? [] : posts.map(p => ({p, d:bufDest(p.space, p.platform)})).filter(x => x.d.ch);
+      if (!send.length) return toast(posts.length > 1 ? `Saved ${posts.length} drafts` : 'Draft saved');
+      send.forEach(x => { x.p.sending = true; BUF.pick[x.p.space + ':' + x.p.platform] = x.d.ch.id; }); saveBuf(); render();
+      const ok = [], failed = [];
+      for (const x of send){
+        try { await bufPush(x.p, x.d.ch, false, false); ok.push(PLAT[x.p.platform].n); }
+        catch(e){ failed.push(`${PLAT[x.p.platform].n}: ${e.message}`); }
+        delete x.p.sending; save(); render();
+      }
+      const drafts = posts.length - send.length;
+      const msg = [ok.length ? `Scheduled in Buffer: ${ok.join(', ')}.` : '', drafts ? `${drafts} saved as draft${drafts>1?'s':''}.` : '', failed.length ? `Not sent: ${failed.join(' · ')}` : ''].filter(Boolean).join(' ');
+      return toast(msg, failed.length ? 9000 : 4000);
     }
     case 'provider': {
       sheet.step='connecting'; sheet.name=ds.n; renderSheet();
@@ -2132,7 +2252,7 @@ $('#sheetWrap').addEventListener('click', e => { if (e.target.id==='sheetWrap') 
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.sf && sheet){ sheet[t.dataset.sf] = t.value; return; }
-  if (t.dataset.time){ draft.times[t.dataset.time] = t.value; return; }
+  if (t.dataset.at){ setAt(t); return; }
   const b = t.dataset.bind; if (!b) return;
   draft[b] = t.value;
   if (b==='caption'){
@@ -2150,8 +2270,11 @@ function resizeImage(file){
     img.src = url;
   });
 }
+function setAt(t){ if (!t.value) return; const k = t.dataset.k, cur = (k && draft.times[k]) || draft.at; const nu = t.dataset.at==='date' ? t.value + cur.slice(10) : cur.slice(0,11) + t.value; if (k) draft.times[k] = nu; else draft.at = nu; draft.err = ''; }
 document.addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.at) return setAt(e.target);
   if (e.target.id==='jump' && isIso(e.target.value)){ calDay = e.target.value; return render(); }
+  if (e.target.hasAttribute('data-sheet-day') && sheet && isIso(e.target.value)) return act('sf', {k:'day', v:e.target.value});
   if (e.target.dataset.file==='image'){
     const f = e.target.files && e.target.files[0]; if (!f) return;
     resizeImage(f).then(u => { draft.image = u; renderSheet(); }).catch(()=>{});
@@ -2160,6 +2283,7 @@ document.addEventListener('change', e => {
 document.addEventListener('keydown', e => {
   if ((e.target.id==='ask-in' || e.target.id==='sheet-in') && e.key==='Enter') send();
   if ((e.target.id==='su-name' || e.target.id==='su-email') && e.key==='Enter') act('signup', {});
+  if (e.target.id==='plat-custom' && e.key==='Enter') act('plat-custom', {});
   if (e.key==='Escape' && sheet) closeSheet();
 });
 
