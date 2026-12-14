@@ -57,6 +57,14 @@ h3{font-size:15px;font-weight:700;margin:0}
 .hero .biz{font-size:21px;font-weight:800;margin:2px 0 10px;letter-spacing:-.3px}
 .hero .next{background:rgba(255,255,255,.16);border-radius:14px;padding:10px 12px;font-size:13px}
 .hero .next b{display:block;font-size:14px}
+.hero.compact{padding:14px 16px;border-radius:20px;display:block}
+.hero.compact .greet{font-size:17px;font-weight:800;letter-spacing:-.2px}
+.hero.compact .nx{font-size:13px;opacity:.92;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.calbar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:4px 0 8px}
+.calbar .grp{display:flex;align-items:center;gap:4px;min-width:0}
+.calbar .rng{font-size:14px;white-space:nowrap}
+.calbar .jump{position:relative;display:inline-flex;align-items:center;justify-content:center}
+.calbar .jump input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .addrow{display:flex;gap:8px;margin:0 0 12px}
 .qgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 16px}
 .qtile{background:var(--card);border:0;border-radius:18px;box-shadow:var(--shadow);padding:12px 4px;font-size:11px;font-weight:600;color:var(--text);display:flex;flex-direction:column;align-items:center;gap:6px}
@@ -118,8 +126,8 @@ h3{font-size:15px;font-weight:700;margin:0}
 .post .thumb{width:58px;height:58px;flex:none;border-radius:14px;background:linear-gradient(135deg,#F9C9BF,#0F766E);object-fit:cover}
 .post .cap{font-size:13.5px;margin:6px 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .post .acts{display:flex;gap:8px;align-items:center;margin-top:8px}
-.seg{display:flex;background:var(--card);border-radius:14px;padding:4px;box-shadow:var(--shadow);margin-bottom:12px;gap:2px}
-.seg button{flex:1;padding:8px 0;border-radius:10px;font-size:12.5px;font-weight:600;color:var(--muted);min-width:0}
+.seg{display:flex;background:var(--card);border-radius:12px;padding:3px;box-shadow:var(--shadow);margin-bottom:10px;gap:2px}
+.seg button{flex:1;padding:6px 0;border-radius:9px;font-size:12px;font-weight:600;color:var(--muted);min-width:0}
 .seg button.on{background:var(--primary-soft);color:var(--primary)}
 
 .mode{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;padding:4px 10px;border-radius:999px}
@@ -1246,12 +1254,10 @@ function signup(){
     <div class="card" style="text-align:left;margin:6px 0 0">
       <span class="lbl" style="margin-top:0">What should we call you?</span>
       <input id="su-name" class="field" maxlength="30" autocomplete="given-name" placeholder="e.g. Tessy or Olu" value="${esc(user ? user.name : '')}">
-      <span class="lbl">Email (optional)</span>
-      <input id="su-email" class="field" type="email" autocomplete="email" placeholder="you@example.com" value="${esc(user && user.email ? user.email : '')}">
       <div class="err" id="su-err"></div>
-      <button class="btn block press" style="margin-top:14px" data-act="signup">Create my account</button>
+      <button class="btn block press" style="margin-top:14px" data-act="signup">Get started</button>
     </div>
-    <div class="wfoot">Demo sign-up. Your name is saved on this device only.</div>
+    <div class="wfoot">Your name is saved on this device only.</div>
   </div>`;
 }
 function welcome(){
@@ -1267,10 +1273,9 @@ function welcome(){
 }
 
 function heroCard(){
-  const st = taskStats(null);
   const next = S.events.filter(e => isOn(e.space) && occursOn(e, TODAY) && e.time >= nowHHMM()).sort(byTime)[0];
-  return `<div class="hero"><div style="flex:1;min-width:0"><div class="hi">${greetWord()} · ${fullDate(TODAY)}</div><div class="biz">Hi, ${esc(firstName())}</div><div class="next"><span class="hi" style="opacity:.85">Next up</span><b>${next ? `${next.time} · ${esc(next.title)}` : 'Nothing else planned today'}</b></div></div>
-    <div style="flex:none;text-align:center"><div style="width:66px;height:66px;border-radius:50%;background:conic-gradient(#fff ${st.pct*3.6}deg, rgba(255,255,255,.25) 0);display:flex;align-items:center;justify-content:center"><span style="width:52px;height:52px;border-radius:50%;background:var(--primary);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px">${st.done}/${st.total}</span></div><div style="font-size:11px;margin-top:4px;opacity:.9">tasks done</div></div></div>`;
+  return `<div class="hero compact"><div class="greet">${greetWord()}, ${esc(firstName())} · ${dName(TODAY).slice(0,3)} ${dNum(TODAY)} ${mon(TODAY)}</div>
+    <div class="nx">${next ? `Next up: <b>${next.time} · ${esc(next.title)}</b>` : 'Nothing else planned today'}</div></div>`;
 }
 function quickTiles(){
   const tile = (act, attrs, label, icon, bg) => `<button class="qtile press" data-act="${act}" ${attrs}><span class="qic" style="background:${bg}">${I(icon,20)}</span>${label}</button>`;
@@ -1280,11 +1285,16 @@ function calendar(){
   const week = weekOf(calDay);
   const strip = week.map(d => { const n = dayItems(d,'cal').length; return `<button class="day press ${d===calDay?'on':''} ${d===TODAY?'today':''}" data-act="pick-day" data-d="${d}" aria-label="${d===TODAY?'Today, ':''}${fullDate(d)}">${d===TODAY?'<i class="tg">Today</i>':dName(d).slice(0,3)}<b>${dNum(d)}</b>${n?'<span class="dot"></span>':''}</button>`; }).join('');
   const list = dayItems(calDay,'cal');
-  const rangeLbl = `${dNum(week[0])} ${mon(week[0])} – ${dNum(week[6])} ${mon(week[6])} ${week[6].slice(0,4)}`;
+  const sameMon = mon(week[0]) === mon(week[6]), yr = week[6].slice(0,4) !== TODAY.slice(0,4) ? ' ' + week[6].slice(0,4) : '';
+  const rangeLbl = sameMon ? `${dNum(week[0])}–${dNum(week[6])} ${mon(week[6])}${yr}` : `${dNum(week[0])} ${mon(week[0])} – ${dNum(week[6])} ${mon(week[6])}${yr}`;
   return `${heroCard()}
   <div style="margin-top:10px">${lensBar('cal')}</div>
-  <div class="row-head" style="margin:6px 0 8px"><button class="btn sm soft press" data-act="week" data-n="-1" aria-label="Previous week">‹</button><b>${rangeLbl}</b><button class="btn sm soft press" data-act="week" data-n="1" aria-label="Next week">›</button><button class="btn sm soft press" data-act="today-cal" style="margin-left:6px">Today</button></div>
-  <div class="addrow" style="flex-wrap:nowrap;align-items:center;gap:6px"><button class="btn sm press" data-act="sheet-event" style="white-space:nowrap;padding:6px 10px">+ Book</button><button class="btn sm soft press" data-act="sheet-block" style="white-space:nowrap;padding:6px 10px">+ Block</button><input type="date" id="jump" class="field" aria-label="Jump to a date" value="${calDay}" style="width:auto;padding:4px 6px;font-size:12px;min-height:0;height:30px"></div>
+  <div class="calbar">
+    <div class="grp"><button class="btn sm soft press" data-act="week" data-n="-1" aria-label="Previous week">‹</button><b class="rng">${rangeLbl}</b><button class="btn sm soft press" data-act="week" data-n="1" aria-label="Next week">›</button></div>
+    <div class="grp"><button class="btn sm soft press" data-act="today-cal">Today</button>
+      <span class="btn sm soft press jump" aria-label="Jump to a date">${I('calendar',16)}<input type="date" id="jump" value="${calDay}" aria-label="Jump to a date" onclick="try{this.showPicker()}catch(e){}"></span>
+      <button class="btn sm press" data-act="sheet-add" aria-label="Add to calendar" style="font-size:17px;padding:4px 12px">+</button></div>
+  </div>
   <div class="days">${strip}</div>
   <h2>${fullDate(calDay)}</h2>
   ${list.length ? list.map(v => evCard(v,true)).join('') : empty('calendar', `Nothing planned on ${fullDate(calDay)}. Ask SmartDesk to add something.`, 'Ask SmartDesk', 'open-ask')}`;
@@ -1664,6 +1674,11 @@ const SHEETS = {
     return `<h3>Which account?</h3><p class="muted">You have more than one ${esc(PLAT[p.platform].n)} account in Buffer. Pick the one for ${esc(nm(p.space))} posts. SmartDesk remembers your choice.</p><div style="margin-top:14px">
       ${bufChannelsFor(p.platform).map(c => `<button class="opt press" data-act="buf-pick" data-ch="${esc(c.id)}">${esc(chName(c))}</button>`).join('')}</div>`;
   },
+  addpick(){
+    return `<h3>Add to ${esc(fullDate(calDay))}</h3><div style="margin-top:14px">
+      <button class="opt press" data-act="sheet-event">${I('calendar')} Book something<span class="muted" style="margin-left:auto;font-size:12px">An event or appointment</span></button>
+      <button class="opt press" data-act="sheet-block">${I('clock')} Block time<span class="muted" style="margin-left:auto;font-size:12px">Protect time for focus or rest</span></button></div>`;
+  },
   sync(){
     const s = sheet;
     if (s.step==='choose') return `<h3>Connect calendar</h3><p class="muted">Preview only. No real account is connected.</p><div style="margin-top:14px">
@@ -1696,7 +1711,7 @@ function render(){
   for (const k of Object.keys(LENS)) if (LENS[k]!=='all' && !isOn(LENS[k])) LENS[k]='all';
   $('#app').classList.toggle('welcome-mode', view==='signup' || view==='welcome');
   $('#top').innerHTML = `${LOGO(38)}
-    <div class="brandcol"><div class="name">SmartDesk <span class="demo">Demo</span></div><div class="tag">Book, block, plan and post, in one chat.</div></div>
+    <div class="brandcol"><div class="name">SmartDesk <span class="demo">Demo</span></div></div>
     <button class="avatar press" data-tab="settings" aria-label="Settings">${esc(firstName().charAt(0).toUpperCase())}</button>`;
   $('#tabs').innerHTML = TABS.map(([k,l,ic]) => k==='chat'
     ? `<button class="ask press" data-tab="chat"><span class="fab">${I(ic,26)}</span>Ask</button>`
@@ -1908,7 +1923,7 @@ async function act(name, ds){
     case 'signup': {
       const name = ($('#su-name').value || '').trim();
       if (!name){ $('#su-err').textContent = 'Please enter the name you want us to use.'; return; }
-      const email = ($('#su-email').value || '').trim();
+      const email = (user && user.email) || '';
       user = {name: name.slice(0,30), email: email.slice(0,80)};
       lsSet(KUSER, JSON.stringify(user));
       welcomeSel = spaces ? spaces.slice() : ['personal','business'];
@@ -2087,6 +2102,7 @@ async function act(name, ds){
       return openSheet({type:'compose'});
     }
     case 'sheet-booking': return openSheet({type:'booking',mode:ds.mode||'owner',day:ds.day||calDay,slot:null,service:'Silk press',name:'',phone:'',err:''});
+    case 'sheet-add': return openSheet({type:'addpick'});
     case 'sheet-event': return openSheet({type:'event',space:defSpace(),day:ds.day||calDay,time:'18:00',vis:'busy',title:'',err:''});
     case 'sheet-block': return openSheet({type:'block',space:defSpace(),day:ds.day||calDay,time:'09:00',vis:'busy',title:'',remind:'none'});
     case 'sheet-task': return openSheet({type:'task',space:defSpace(),text:'',due:'Today',err:''});
@@ -2282,7 +2298,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('keydown', e => {
   if ((e.target.id==='ask-in' || e.target.id==='sheet-in') && e.key==='Enter') send();
-  if ((e.target.id==='su-name' || e.target.id==='su-email') && e.key==='Enter') act('signup', {});
+  if (e.target.id==='su-name' && e.key==='Enter') act('signup', {});
   if (e.target.id==='plat-custom' && e.key==='Enter') act('plat-custom', {});
   if (e.key==='Escape' && sheet) closeSheet();
 });
