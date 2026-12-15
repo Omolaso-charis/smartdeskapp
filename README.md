@@ -50,7 +50,7 @@ The app must be served over **HTTPS** for installing and offline use to work.
 ## Notes
 
 - All data is saved on the device only. Clearing the site's data in the browser removes it.
-- Live AI replies work only inside the Claude viewer. Elsewhere the assistant uses its built-in rules (marked "Offline mode").
+- The assistant uses live AI when `GROQ_API_KEY` is set on Netlify (see below). Without it, or with no connection, it uses its built-in rules (marked "Offline mode").
 
 ## Posting through Buffer
 
@@ -69,3 +69,15 @@ The user's Buffer tokens are encrypted with the client secret and kept on their 
 `BUFFER_API_KEY` (a personal key from Buffer → Settings → API) lets the app post to the owner's Buffer accounts without signing in. Anyone using "Use the owner's Buffer" posts to those accounts, so also set `SMARTDESK_PASSCODE` and enter it in the app.
 
 Notes: Deploy from Git (Netlify Drop does not run functions). Instagram posts need a photo. Use **+ More** in the post form to add X, Threads, Bluesky, Mastodon, Pinterest, TikTok or Substack, or type any other platform (those are drafts you post yourself). Editing or deleting a post in SmartDesk after it is sent does not change it in Buffer. On iPhone, an app added to the Home Screen keeps its storage apart from Safari, so if Buffer sign-in finishes in Safari, connect again from inside the app or use the app in Safari.
+
+## Live AI assistant
+
+The chat assistant calls an AI model on Groq through a Netlify Function (`netlify/functions/ai.mjs`, served at `/api/ai`). It works on the website and in the app added to the home screen. The key stays on the server.
+
+1. Sign up at console.groq.com (free, no card) and create an API key under **API Keys**.
+2. In Netlify: **Project configuration → Environment variables**, add `GROQ_API_KEY` with that key, then redeploy.
+3. Open the chat. The badge shows **Live AI** instead of **Offline mode**.
+
+Optional: `GROQ_MODEL` (default `llama-3.3-70b-versatile`).
+
+On the free plan, all users of the site share your daily limit (see **Limits** in the Groq console). When it runs out the assistant switches to offline mode until the limit resets; nothing is charged.

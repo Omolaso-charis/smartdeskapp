@@ -617,11 +617,22 @@ function conflictNote(day, time, end){
   return `<div class="warn">Heads up: ${hits.map(h => `${esc(h.title)} (${nm(h.space)})`).join(', ')} at ${time}. You can still add this.</div>`;
 }
 
-/* ---------- Live AI (Claude artifact viewer only) ---------- */
+/* ---------- Live AI: the Claude viewer's sample, or the site's /api/ai function (works from the home screen too) ---------- */
 let sampleFn = null, aiState = 'checking';
+const AI_URL = '/api/ai';
+/* Same shape as the viewer's sample: (prompt) -> {text} */
+async function siteSample(prompt){
+  const r = await fetch(AI_URL, {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({prompt})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok){ const e = new Error(j.error || 'AI request failed'); if (j.code==='not_configured' || j.code==='bad_key') e.code = 'not_granted'; throw e; }
+  return {text: j.text || ''};
+}
 async function getSample(){
   if (sampleFn) return sampleFn;
   try { if (window.claude && window.claude.use) sampleFn = await window.claude.use('sample'); } catch(e){ sampleFn = null; }
+  if (!sampleFn && /^https?:$/.test(location.protocol) && navigator.onLine !== false){
+    try { const r = await fetch(AI_URL, {cache:'no-store'}); if (r.ok && (await r.json()).live) sampleFn = siteSample; } catch(e){}
+  }
   return sampleFn;
 }
 getSample().then(f => { aiState = f ? 'live' : 'offline'; if (view==='chat') render(); });
