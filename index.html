@@ -63,8 +63,8 @@ h3{font-size:15px;font-weight:700;margin:0}
 .calbar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:4px 0 8px}
 .calbar .grp{display:flex;align-items:center;gap:4px;min-width:0}
 .calbar .rng{font-size:14px;white-space:nowrap}
-.calbar .jump{position:relative;display:inline-flex;align-items:center;justify-content:center}
-.calbar .jump input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.calbar .jump{position:relative;display:inline-flex;align-items:center;justify-content:center;overflow:hidden}
+.calbar .jump input{position:absolute;inset:0;width:100%;height:100%;min-width:0;max-width:100%;-webkit-appearance:none;appearance:none;opacity:0;cursor:pointer}
 .addrow{display:flex;gap:8px;margin:0 0 12px}
 .qgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 16px}
 .qtile{background:var(--card);border:0;border-radius:18px;box-shadow:var(--shadow);padding:12px 4px;font-size:11px;font-weight:600;color:var(--text);display:flex;flex-direction:column;align-items:center;gap:6px}
@@ -618,7 +618,7 @@ function conflictNote(day, time, end){
 }
 
 /* ---------- Live AI: the Claude viewer's sample, or the site's /api/ai function (works from the home screen too) ---------- */
-let sampleFn = null, aiState = 'checking';
+let sampleFn = null, aiState = 'checking', aiWhy = '';
 const AI_URL = '/api/ai';
 /* Same shape as the viewer's sample: (prompt) -> {text} */
 async function siteSample(prompt){
@@ -638,8 +638,11 @@ async function getSample(){
 getSample().then(f => { aiState = f ? 'live' : 'offline'; if (view==='chat') render(); });
 
 const ALLOWED_TYPES = ['create_block','create_appointment','create_todo','create_post','create_section','add_to_section','edit_item','delete_item','done_item','edit_section','delete_section'];
+/* The model sometimes names a space by its label ("School") instead of its key ("work"); map either to the key */
+function spaceKey(v){ if (v && SPACES[v]) return v; const s = String(v||'').trim().toLowerCase(); return ORDER.find(k => SPACES[k].label.toLowerCase() === s || k === s) || v; }
 function cleanAction(a){
   if (!a || typeof a!=='object' || !ALLOWED_TYPES.includes(a.type)) return null;
+  a.space = spaceKey(a.space);
   const space = (SPACES[a.space] && isOn(a.space)) ? a.space : defSpace();
   if (['edit_item','delete_item','done_item'].includes(a.type)){
     if (!['event','todo','item'].includes(a.kind) || !a.id) return null;
@@ -683,7 +686,13 @@ function cleanAction(a){
   let rep;
   if (a.repeat === 'daily') rep = {f:'d'};
   else if (a.repeat === 'weekly'){ const wd = (Array.isArray(a.weekdays) ? a.weekdays : []).map(Number).filter(n => n >= 0 && n <= 6); rep = {f:'w', wd: wd.length ? wd : [wIdx(a.day)]}; }
-  return {type:a.type,space,day:a.day,time:a.time,end,remind: remind===null ? undefined : remind,title:(String(a.title||'').replace(/\s*\b(every|each|daily|weekly|monthly)\b.*$/i,'').replace(/\s+/g,' ').trim().slice(0,60)) || 'Untitled',rep};
+  /* A repeat starts on its first real occurrence from today: the model sometimes gives a day that is past or not one of the weekdays */
+  let day = a.day;
+  if (rep){
+    if (day < TODAY) day = TODAY;
+    if (rep.f === 'w' && !rep.wd.includes(wIdx(day))){ day = TODAY; for (let i = 0; i < 7 && !rep.wd.includes(wIdx(day)); i++) day = addDays(day, 1); }
+  }
+  return {type:a.type,space,day,time:a.time,end,remind: remind===null ? undefined : remind,title:(String(a.title||'').replace(/\s*\b(every|each|daily|weekly|monthly)\b.*$/i,'').replace(/\s+/g,' ').trim().slice(0,60)) || 'Untitled',rep};
 }
 /* Current items the live assistant can refer to, one per line, with the ids it must use */
 function itemsForPrompt(){
@@ -705,16 +714,16 @@ function historyForPrompt(){
 }
 async function askLive(text){
   const sample = await getSample();
-  if (!sample){ aiState='offline'; return {r:parse(text),live:false}; }
+  if (!sample){ aiState='offline'; return {r:parse(text),live:false,why:'the live AI is not available right now'}; }
   const prompt = [
-    `You are SmartDesk's assistant for ${firstName()}. The spaces they manage are: ${active().map(nm).join(', ')}. Business is ${BIZ}, a small hair salon in Lagos, Nigeria. Prices are in naira.`,
+    `You are SmartDesk's assistant for ${firstName()}. The spaces they manage are: ${active().map(nm).join(', ')}.${isOn('business') ? ' Their business is called ' + BIZ + '.' : ''}`,
     `Today is ${fullDate(TODAY)} ${TODAY.slice(0,4)} (${TODAY}), ${nowHHMM()}. Dates use YYYY-MM-DD and can be any date.`,
     'Reply with one JSON object and nothing else: {"reply":"one short friendly sentence","actions":[...]}',
     'The reply describes the plan as proposed, for example "Here is the to-do I will add." Never say something is already added, because the user confirms first.',
     'Repeats and reminders are never written into the text. For a monthly bill or repeating task set "monthly":true, and for a bill reminder set "lead". Keep the text as just the task name, for example "Pay Netflix subscription".',
-    'Every action has a "space" field: ' + ORDER.map(k => k + ' (' + SPACES[k].label + ')').join(', ') + '. Use only spaces the user manages.',
+    'Every action has a "space" field. Write the key before the brackets, exactly as shown: ' + active().map(k => k + ' (shown to the user as ' + SPACES[k].label + ')').join(', ') + '. Pick the space that fits: classes, lectures, exams and assignments go in a space named like school or study, work meetings in work, customer bookings in business.',
     'Time can be a range: add "end":"HH:MM" for the finish time. "remind" can be one number of minutes before, or several such as [30,10]. Reminders are optional.',
-    'For a repeating event or block, add "repeat":"daily" or "weekly" to create_appointment or create_block. For weekly, add "weekdays":[0,2] where 0 is Monday and 6 is Sunday. The given day is the first occurrence. Never say a repeat is unavailable.',
+    'For a repeating event or block, add "repeat":"daily" or "weekly" to create_appointment or create_block. For weekly, add "weekdays":[0,2] where 0 is Monday and 6 is Sunday. The given day is the first upcoming occurrence (today or later). Classes, lectures, meetings and appointments are create_appointment; create_block is only for focus, study, rest or admin time. Never say a repeat is unavailable.',
     '{"type":"create_block","space":"...","day":"YYYY-MM-DD","time":"HH:MM","end":"HH:MM optional","remind":"optional minutes before or list","title":"short title"} for focus, admin, rest or other blocked time',
     '{"type":"create_appointment","space":"...","day":"...","time":"HH:MM","end":"HH:MM optional","remind":"optional minutes before or list","title":"short title"} for events, meetings and customer appointments (business is for customer bookings)',
     '{"type":"create_todo","space":"...","text":"task","day":"YYYY-MM-DD optional","time":"HH:MM optional","monthly":true or false (repeats each month on that day; needs day),"lead":0, 1, 3 or 7 (daily reminder at the time, this many days before; needs day and time)}',
@@ -747,7 +756,9 @@ async function askLive(text){
     return {r:{reply:String(obj.reply||'Here is my plan. Confirm to apply.').slice(0,300),actions},live:true};
   }catch(e){
     if (e && e.code==='not_granted') aiState='offline';
-    return {r:parse(text),live:false};
+    const msg = String(e && e.message || '');
+    aiWhy = /failed to fetch|network|load failed/i.test(msg) ? 'no internet connection' : (msg && !/json|Unexpected/i.test(msg)) ? msg.replace(/\.\s*$/, '') : 'the live AI gave an answer the app could not read';
+    return {r:parse(text),live:false,why:aiWhy};
   }
 }
 
@@ -1069,7 +1080,7 @@ function applyAction(a){
   if (a.type==='create_section'){ S.checklists.push({id:uid(),space:a.space,title:a.title,items:[],recurring:!!a.recurring}); return `Created section ${a.title}`; }
   if (a.type==='edit_item'){
     const r = locateItem(a); if (!r) return 'That item is no longer there';
-    if (a.remind!==undefined && a.remind!==null && !(r.day||a.day) && !(r.time||a.time)) return 'Add a date and time before setting a reminder';
+    if (a.remind!==undefined && a.remind!==null && (!(r.obj.day||a.day) || !(r.obj.time||a.time))) return 'Add a date and time before setting a reminder';
     if (a.title){ if (a.kind==='event') r.obj.title = a.title; else if (a.kind==='todo') r.obj.text = a.title; else r.obj.t = a.title; }
     if (a.day) r.obj.day = a.day;
     if (a.time){ r.obj.time = a.time; r.obj.end = a.end; }
@@ -1278,7 +1289,7 @@ function evCard({e, own, masked}, del){
   const past = new Date(e.day+'T'+endOf(e)+':00').getTime() < Date.now();
   return `<div class="ev ${past?'past':''}"><span class="bar" style="background:${sp.c}"></span>
     <span class="time">${esc(timeLabel(e))}</span>
-    <span class="t" data-act="edit-event" data-id="${e.id}" style="cursor:pointer"><div>${esc(e.title)}</div>${chip(nm(e.space), sp)}</span>
+    <span class="t" data-act="edit-event" data-id="${e.id}" style="cursor:pointer"><div>${esc(e.title)}</div>${chip(nm(e.space), sp)}${remArr(e.remind).length ? ' ' + chip('🔔 ' + remindPhrase(e.remind).replace(/^reminders? /, ''), {bg:'#EEF2F7', fg:'#475569'}) : ''}</span>
     ${del && own ? `<button class="x" data-act="del-event" data-id="${e.id}" aria-label="Remove">${I('x',18)}</button>` : ''}
   </div>`;
 }
@@ -1490,6 +1501,7 @@ async function calPush(force){
   try {
     const r = await fetch(CAL_API, {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({id:CALF.id, key:CALF.key, ics})});
     if (!r.ok) return false;
+    const j = await r.json().catch(() => ({})); if (j.seen) CALF.seen = j.seen;
     calLast = same; CALF.at = Date.now(); calSaveLocal(); return true;
   } catch(e){ return false; }
 }
@@ -1497,22 +1509,52 @@ function calSoon(){ if (!CALF) return; clearTimeout(calTimer); calTimer = setTim
 async function calRemove(f){
   try { const r = await fetch(CAL_API, {method:'DELETE', headers:{'content-type':'application/json'}, body: JSON.stringify({id:f.id, key:f.key})}); return r.ok; } catch(e){ return false; }
 }
+/* Which calendar apps have collected the link (the site notes each check-in); refreshed at most once a minute */
+const CAL_APPS = {apple:'iPhone / Apple Calendar', google:'Google Calendar', outlook:'Outlook', other:'Another calendar app'};
+var calSeenAt = 0;
+async function calSeen(){
+  if (!CALF || !calOk() || Date.now() - calSeenAt < 60000) return;
+  calSeenAt = Date.now();
+  try {
+    const r = await fetch(CAL_API + '?id=' + encodeURIComponent(CALF.id), {cache:'no-store'});
+    if (!r.ok) return;
+    const j = await r.json();
+    if (JSON.stringify(j.seen || {}) !== JSON.stringify(CALF.seen || {})){ CALF.seen = j.seen || {}; calSaveLocal(); if (view === 'settings') render(); }
+  } catch(e){}
+}
+function calAgo(t){
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 2 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(t).toLocaleDateString([], {day:'numeric', month:'short'});
+}
 function phoneCalCard(){
   const file = `<button class="btn soft block press" style="margin-top:10px" data-act="export-ics">${I('link',18)} Download a calendar file instead</button>`;
   if (!calOk()) return `<div class="card"><h3>Calendar file</h3><p class="muted" style="margin:6px 0 12px">Download your blocks, appointments and dated to-dos as a calendar file. Open it on your phone to add them to your calendar, with their reminders. Make a new file after you change plans.</p>
     <button class="btn soft block press" data-act="export-ics">${I('link',18)} Export to calendar</button></div>`;
   if (!CALF) return `<div class="card"><h3>Phone calendar</h3><p class="muted" style="margin:6px 0 12px">Show your blocks, appointments and dated to-dos in your phone's calendar, with their real titles and reminders. It keeps itself up to date, so there is nothing to download again. To do this, a copy of those items (not posts or undated to-dos) is kept on this site under a private link.</p>
     <button class="btn block press" data-act="cal-on">${I('link',18)} Add to phone calendar</button>${file}</div>`;
+  setTimeout(calSeen, 0);
+  const seen = Object.entries(CALF.seen || {}).filter(([k]) => CAL_APPS[k]).sort((a,b) => b[1] - a[1]);
   const when = CALF.at ? new Date(CALF.at).toLocaleString([], {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : 'not yet';
-  return `<div class="card"><h3>Phone calendar</h3><p class="muted" style="margin:6px 0 12px">On. Last updated ${esc(when)}. Changes reach an iPhone within about an hour; Google Calendar can take several hours.</p>
-    <a class="btn block press" style="text-decoration:none" href="${esc(calLink().replace(/^https:/,'webcal:'))}">${I('link',18)} Subscribe on this iPhone</a>
+  const ways = `<a class="btn block press" style="text-decoration:none" href="${esc(calLink().replace(/^https:/,'webcal:'))}" data-act="cal-sub">${I('link',18)} Subscribe on this iPhone</a>
     <p class="muted" style="margin:8px 0 12px;font-size:13px">In the prompt, tap Subscribe. To get alerts, switch off "Remove Alerts" there.</p>
     <button class="btn soft block press" data-act="cal-copy">Copy link for Google Calendar</button>
-    <p class="muted" style="margin:8px 0 12px;font-size:13px">Open calendar.google.com in a browser, then Other calendars → + → From URL, and paste the link. Google does not send alerts for these calendars.</p>
-    <div style="display:flex;gap:8px"><button class="btn soft press" style="flex:1" data-act="cal-reset">Reset link</button><button class="btn soft press" style="flex:1" data-act="cal-off">Stop sharing</button></div>${file}</div>`;
+    <p class="muted" style="margin:8px 0 12px;font-size:13px">Open calendar.google.com in a browser, then Other calendars → + → From URL, and paste the link. Google does not send alerts for these calendars.</p>`;
+  const manage = `<div style="display:flex;gap:8px;margin-top:10px"><button class="btn soft press" style="flex:1" data-act="cal-reset">Reset link</button><button class="btn soft press" style="flex:1" data-act="cal-off">Stop sharing</button></div>`;
+  if (seen.length) return `<div class="card"><div class="row-head"><h3 style="margin:0">Phone calendar</h3><span class="mode" style="background:#E6F4F1;color:#0F766E">${I('check',13)} Subscribed</span></div>
+    ${seen.map(([k,t]) => `<div class="task" style="padding:9px 0"><span class="check" style="background:#0F766E;border-color:#0F766E;color:#fff">${I('check',13)}</span><span class="t" style="text-decoration:none;color:var(--text)">${esc(CAL_APPS[k])}<div class="muted" style="font-size:12px">Last checked ${esc(calAgo(t))}</div></span></div>`).join('')}
+    <p class="muted" style="margin:10px 0 0;font-size:13px">Updates by itself. Last change sent ${esc(when)}.</p>
+    <button class="btn soft block press" style="margin-top:10px" data-act="sec-toggle" data-k="calMore">${secOpen.calMore ? 'Hide options ▴' : 'Add to another calendar ▾'}</button>
+    ${secOpen.calMore ? `<div style="margin-top:12px">${ways}${file}</div>` : ''}${manage}</div>`;
+  const waiting = CALF.tapped ? `<div class="warn" style="margin:0 0 12px">Waiting for your calendar to check in. This shows "Subscribed" once it collects the link, usually within a few minutes (Google can take hours).</div>` : '';
+  return `<div class="card"><h3>Phone calendar</h3><p class="muted" style="margin:6px 0 12px">Link ready. Last change sent ${esc(when)}. Now add it to your calendar:</p>
+    ${waiting}${ways}${manage}${file}</div>`;
 }
 var secOpen = {};
-function secRow(k, title, sub){ return `<button class="card press" data-act="sec-toggle" data-k="${k}" style="width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center;cursor:pointer"><span><b>${title}</b><br><span class="muted">${sub}</span></span><span aria-hidden="true">${secOpen[k] ? '▴' : '▾'}</span></button>`; }
+/* A settings section that opens inside its own card: the header row toggles, the body appears beneath it */
+function secBlock(k, title, sub, body){
+  const inner = String(body || '').trim().replace(/^<div class="card">\s*(<h3>[^<]*<\/h3>)?/, '').replace(/<\/div>\s*$/, '');
+  return `<div class="card"><button class="press" data-act="sec-toggle" data-k="${k}" aria-expanded="${!!secOpen[k]}" style="width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center;cursor:pointer;background:none;border:0;padding:0;font:inherit;color:inherit"><span><b>${title}</b><br><span class="muted">${sub}</span></span><span aria-hidden="true">${secOpen[k] ? '▴' : '▾'}</span></button>${secOpen[k] ? `<div style="margin-top:12px;padding-top:4px;border-top:1px solid var(--line)">${inner}</div>` : ''}</div>`;
+}
 function settings(){
   const sy = S.sync;
   const sync = sy.on
@@ -1526,13 +1568,11 @@ function settings(){
     <p class="muted" style="margin:6px 0 10px">${CALF ? 'Your data is saved on this device. Your calendar items and dated to-dos are also copied to your private phone-calendar link.' : 'Your data is saved on this device only.'}</p>
     <button class="btn soft block press" data-act="signout">Sign out</button></div>
   <div class="card"><h3>How to use SmartDesk</h3><p class="muted" style="margin:6px 0 12px">A short guide, with examples you can try.</p><button class="btn soft block press" data-act="open-guide">Open guide</button></div>
-  ${secRow('spaces','Your spaces', active().map(nm).join(' · '))}
-  ${secOpen.spaces ? `<div class="card"><h3>Your spaces</h3><p class="muted" style="margin:6px 0 10px">Turn a space on or off. Off spaces are hidden but their data is kept.</p>
-    ${spaceRows('toggle-space')}<button class="btn soft block press" style="margin-top:10px" data-act="sheet-rename">Rename spaces</button></div>` : ''}
+  ${secBlock('spaces','Your spaces', active().map(nm).join(' · '), secOpen.spaces ? `<p class="muted" style="margin:6px 0 10px">Turn a space on or off. Off spaces are hidden but their data is kept.</p>
+    ${spaceRows('toggle-space')}<button class="btn soft block press" style="margin-top:10px" data-act="sheet-rename">Rename spaces</button>` : '')}
   ${isOn('business') ? `<div class="card"><div class="row-head"><span><b>Business name</b><br><span class="muted">${esc(BIZ)}</span></span><button class="btn sm soft press" data-act="open-biz">Change</button></div></div>` : ''}
-  ${remindCard()}${secRow('bin','Recently deleted', (S.trash||[]).length + ' deleted')}${secOpen.bin ? binCard() : ''}
-  ${secRow('social','Social accounts (Buffer)', BUF.channels.filter(usable).length + ' connected')}
-  ${secOpen.social ? socialCard() : ''}
+  ${remindCard()}${secBlock('bin','Recently deleted', (S.trash||[]).length + ' deleted', secOpen.bin ? binCard() : '')}
+  ${secBlock('social','Social accounts (Buffer)', BUF.channels.filter(usable).length + ' connected', secOpen.social ? socialCard() : '')}
   ${phoneCalCard()}
   <p class="muted" style="text-align:center">SmartDesk</p>`;
 }
@@ -1873,10 +1913,10 @@ async function send(textArg, fromVoice=false){
   chat.push({typing:true});
   showChat();
   const pre = resolveAsk(text);
-  const {r, live} = pre ? {r:pre, live:false} : await askLive(text);
+  const {r, live, why} = pre ? {r:pre, live:true} : await askLive(text);
   chat.pop();
   pendingAsk = r.ask || null;
-  chat.push({who:'bot',text:r.reply + (live||r.actions.length?'':' (offline mode)'),plan:r.actions.length?r.actions:null,status:'pending'});
+  chat.push({who:'bot',text:r.reply + (live ? '' : ` (Offline answer: ${why || 'the live AI did not respond'}. Check the plan before confirming.)`),plan:r.actions.length?r.actions:null,status:'pending'});
   busy = false;
   showChat();
   if (fromVoice) voiceReply(r);
@@ -1979,7 +2019,11 @@ function shortSay(a){
     case 'create_todo': return [name, spaceWord(a.space)].filter(Boolean).join(', ');
     case 'create_section': return `section ${name}`;
     case 'create_post': return `${PLAT[a.platform] ? PLAT[a.platform].n : ''} post`;
-    case 'edit_item': return a.space ? `${name} to ${spaceWord(a.space)}` : when ? `${name} to ${when}` : name;
+    case 'edit_item': {
+      const ch = [a.title && 'rename it ' + a.title, when && 'move it to ' + when, a.remind !== undefined && (a.remind === null ? 'remove its reminder' : 'add a ' + remindPhrase(a.remind)), a.space && 'move it to ' + spaceWord(a.space)].filter(Boolean);
+      const old = spokenName({label: a.label}) || name;
+      return ch.length ? `${old}: ${ch.join(' and ')}`.replace(/\bmin\b/g, 'minutes') : old;
+    }
     case 'delete_item': return `delete ${name}`;
     case 'done_item': return `mark ${name} done`;
     default: return describe(a);
@@ -2190,7 +2234,13 @@ async function act(name, ds){
       calSaveLocal(); render();
       return toast('Phone calendar is on. Now subscribe on your phone.', 5000);
     }
+    case 'cal-sub': {
+      /* the link itself opens the phone's subscribe prompt; re-render afterwards so the link stays in the page while it opens */
+      if (CALF){ CALF.tapped = Date.now(); calSaveLocal(); calSeenAt = 0; setTimeout(render, 800); }
+      return;
+    }
     case 'cal-copy': {
+      if (CALF && !CALF.tapped){ CALF.tapped = Date.now(); calSaveLocal(); setTimeout(render, 800); }
       if (!CALF) return;
       try { await navigator.clipboard.writeText(calLink()); return toast('Link copied. Keep it private.'); }
       catch(e){ prompt('Copy this link. Keep it private.', calLink()); return; }

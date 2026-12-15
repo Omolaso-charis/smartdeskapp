@@ -6,7 +6,8 @@
 // GET  /api/ai              -> { live }            (is a key configured?)
 // POST /api/ai { prompt }   -> { text }            or { error, code }
 //
-// Optional env var: GROQ_MODEL (default openai/gpt-oss-120b; Groq retires models, see console.groq.com/docs/deprecations).
+// Optional env vars: GROQ_MODEL (default openai/gpt-oss-120b; Groq retires models, see console.groq.com/docs/deprecations),
+// GROQ_REASONING (low, medium or high; default medium).
 
 export const config = { path: '/api/ai' };
 
@@ -44,7 +45,7 @@ async function ask(prompt, extras) {
         model: env('GROQ_MODEL') || 'openai/gpt-oss-120b',
         temperature: 0.2,
         max_tokens: 4000,
-        ...(extras ? { response_format: { type: 'json_object' }, reasoning_effort: 'low' } : {}),
+        ...(extras ? { response_format: { type: 'json_object' }, reasoning_effort: env('GROQ_REASONING') || 'medium' } : {}),
         messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt }]
       })
     });

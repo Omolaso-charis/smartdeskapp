@@ -91,5 +91,6 @@ Settings → **Phone calendar** → **Add to phone calendar** makes a private li
 - iPhone: **Subscribe on this iPhone**, then Subscribe. Switch off "Remove Alerts" to get alerts. iPhone refreshes about every 15 to 60 minutes.
 - Android: **Copy link for Google Calendar**, then calendar.google.com → Other calendars → + → From URL. Google refreshes every few hours and sends no alerts for these calendars.
 - One-way only: events added in the phone's calendar do not come back to SmartDesk.
+- Once a calendar app collects the link, the card shows **Subscribed** with the app (iPhone / Apple Calendar, Google Calendar, Outlook) and when it last checked; the site notes these check-ins from the app's user agent. **Add to another calendar** shows the subscribe options again.
 - **Reset link** makes a new link and kills the old one (subscribe again). **Stop sharing** deletes the copy on the site.
 - Anyone with the link can read the calendar, so keep it private. Netlify installs `@netlify/blobs` from `package.json`; no setup is needed.
