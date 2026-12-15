@@ -1941,21 +1941,44 @@ function listen(onText){
     if (/\bdone\s*$/i.test(all.trim())) return finish();
     pauseT = setTimeout(finish, 1500);
   };
-  r.onerror = () => { listening = false; setMic(); setVoiceActive(false); if (gen === voiceGen) toast('Didn’t hear that. Try again'); };
-  r.onend = () => { listening = false; setMic(); setVoiceActive(false); if (!sent && text.trim() && gen === voiceGen) finish(); };
+  r.onerror = ev => {
+    listening = false; setMic(); setVoiceActive(false);
+    if (gen !== voiceGen) return;
+    if (voiceConvo && ev && ev.error === 'no-speech'){ sent = true; return endConvo(); }
+    toast('Didn’t hear that. Try again');
+  };
+  r.onend = () => {
+    listening = false; setMic(); setVoiceActive(false);
+    if (sent || gen !== voiceGen) return;
+    if (text.trim()) finish(); else if (voiceConvo){ sent = true; endConvo(); }
+  };
   rec = r;
   try { r.start(); } catch(err) { listening = false; setMic(); setVoiceActive(false); }
 }
 function startVoice(){
   if (!SR) return toast('Voice needs Chrome or Safari');
   if (listening){ rec && rec.stop(); return; }
+  if (voiceConvo || voiceActive){ stopVoice(); return; } /* a tap while SmartDesk is talking or thinking ends the conversation */
   if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
-  listen(text => send(text, true));
+  voiceConvo = true;
+  listen(convoSend);
 }
+/* Conversation mode: after one tap on the mic, SmartDesk keeps listening after each reply until the user is done */
+var voiceConvo = false;
+const CONVO_END = /^(that'?s (all|it)|that is (all|it)|no thanks?|no thank you|nothing( else)?|i'?m (done|good|fine)|we'?re done|all done|bye|goodbye|thanks?|thank you|stop|end)\b/i;
+function convoSend(t){
+  const said = String(t || '').trim();
+  if (!said) return endConvo();
+  if ((CONVO_END.test(said) && said.split(/\s+/).length <= 4) || (/^(no|nope)\.?$/i.test(said) && !pendingMsgs().length)){ voiceConvo = false; return speak('Okay. Tap the mic when you need me.'); }
+  send(said, true);
+}
+function endConvo(){ if (!voiceConvo) return; voiceConvo = false; toast('Voice off. Tap the mic to talk again.'); }
+/* What to do after a spoken reply: keep listening while the conversation is on */
+const nextTurn = () => voiceConvo ? () => listen(convoSend) : undefined;
 let voiceActive = false, voiceGen = 0, lastSpaceUsed = null, chatFromGuide = false;
 function setVoiceActive(v){ if (voiceActive !== v){ voiceActive = v; render(); if (sheet && sheet.type==='chat') renderSheet(); } }
 function stopVoice(){
-  voiceGen++;
+  voiceGen++; voiceConvo = false;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (rec){ try { rec.abort(); } catch(e){} }
   listening = false; setMic(); setVoiceActive(false);
@@ -2031,7 +2054,7 @@ function shortSay(a){
 }
 function voiceReply(r){
   voicePick = null;
-  if (!r.actions.length) return speak(r.reply, r.ask ? () => listen(t => send(t, true)) : undefined);
+  if (!r.actions.length) return speak(r.reply, (r.ask && !voiceConvo) ? () => listen(t => send(t, true)) : nextTurn());
   const pend = pendingMsgs();
   if (pend.length > 1) return speak(`You have ${pend.length} waiting. Say a number, then yes or no.`, () => listen(handleVoiceConfirm));
   speak(`${r.actions.map(shortSay).join(', then ')}. Yes or no?`, () => listen(handleVoiceConfirm));
@@ -2070,10 +2093,10 @@ function decidePending(said){
   return 'Added.';
 }
 function handleVoiceConfirm(said){
-  if (!pendingMsgs().length) return speak('Nothing is waiting.');
+  if (!pendingMsgs().length) return convoSend(said);
   const reply = decidePending(said);
-  if (reply) return speak(reply, pendingMsgs().length ? () => listen(handleVoiceConfirm) : undefined);
-  return send(said, true);
+  if (reply) return pendingMsgs().length ? speak(reply, () => listen(handleVoiceConfirm)) : speak(voiceConvo ? reply + ' Anything else?' : reply, nextTurn());
+  return convoSend(said);
 }
 
 function showChat(){ if (sheet && sheet.type==='chat') renderSheet(); else openSheet({type:'chat'}); }

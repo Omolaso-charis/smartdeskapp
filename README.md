@@ -6,7 +6,7 @@ An installable web app (PWA). New accounts start empty. Spaces (Personal, Busine
 
 ## What it does
 
-- **Ask SmartDesk** (chat): say what you need in plain words. It shows a plan first, and nothing changes until you tap Confirm. It can also take voice input where the browser supports it.
+- **Ask SmartDesk** (chat): say what you need in plain words. It shows a plan first, and nothing changes until you tap Confirm. It can also take voice input where the browser supports it: after one tap on the mic it keeps listening after each reply (questions, yes or no) until you say "that's all", "stop" or "bye", stay silent, or tap the mic again.
 - **Calendar**: book time, block time, and add repeating items (daily or weekly, on chosen weekdays). Editing or deleting a repeating item lets you pick This one, This and future, or All.
 - **To-dos**: grouped by space, then by due date (Overdue, Today, Tomorrow, Later, No date). Monthly to-dos roll to the next date when ticked off, and bill reminders can alert you a set number of days before.
 - **Reminders**: shown on screen and spoken aloud. They fire only while the app is open.
