@@ -78,6 +78,6 @@ The chat assistant calls an AI model on Groq through a Netlify Function (`netlif
 2. In Netlify: **Project configuration → Environment variables**, add `GROQ_API_KEY` with that key, then redeploy.
 3. Open the chat. The badge shows **Live AI** instead of **Offline mode**.
 
-Optional: `GROQ_MODEL` (default `llama-3.3-70b-versatile`).
+Optional: `GROQ_MODEL` (default `openai/gpt-oss-120b`). Groq retires models from time to time; if the assistant stops working, check console.groq.com/docs/deprecations.
 
 On the free plan, all users of the site share your daily limit (see **Limits** in the Groq console). When it runs out the assistant switches to offline mode until the limit resets; nothing is charged.

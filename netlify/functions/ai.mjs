@@ -6,7 +6,7 @@
 // GET  /api/ai              -> { live }            (is a key configured?)
 // POST /api/ai { prompt }   -> { text }            or { error, code }
 //
-// Optional env var: GROQ_MODEL (default llama-3.3-70b-versatile).
+// Optional env var: GROQ_MODEL (default openai/gpt-oss-120b; Groq retires models, see console.groq.com/docs/deprecations).
 
 export const config = { path: '/api/ai' };
 
@@ -32,7 +32,7 @@ function sameOrigin(req) {
   try { return new URL(origin).host === new URL(req.url).host; } catch { return false; }
 }
 
-async function ask(prompt, jsonMode) {
+async function ask(prompt, extras) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
   try {
@@ -41,10 +41,10 @@ async function ask(prompt, jsonMode) {
       signal: ctrl.signal,
       headers: { authorization: 'Bearer ' + env('GROQ_API_KEY'), 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: env('GROQ_MODEL') || 'llama-3.3-70b-versatile',
+        model: env('GROQ_MODEL') || 'openai/gpt-oss-120b',
         temperature: 0.2,
-        max_tokens: 1500,
-        ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        max_tokens: 4000,
+        ...(extras ? { response_format: { type: 'json_object' }, reasoning_effort: 'low' } : {}),
         messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt }]
       })
     });
@@ -66,11 +66,14 @@ export default async (req) => {
 
   try {
     let r = await ask(prompt, true);
-    // JSON mode fails with a 400 when the model's output isn't valid JSON; try once more without it (the app tolerates extra text).
+    // JSON mode fails with a 400 when the output isn't valid JSON (or a model rejects an option); retry once plain (the app tolerates extra text).
     if (r.status === 400) r = await ask(prompt, false);
     if (r.status === 401) return json(502, { error: 'The Groq key on Netlify is not valid.', code: 'bad_key' });
     if (r.status === 429) return json(429, { error: 'The free AI limit is used up for now. Try again later.', code: 'busy' });
-    if (!r.ok) return json(502, { error: 'The AI service failed (' + r.status + ').', code: 'upstream' });
+    if (!r.ok) {
+      const detail = String((await r.json().catch(() => ({})))?.error?.message || '').slice(0, 200);
+      return json(502, { error: 'The AI service failed (' + r.status + ')' + (detail ? ': ' + detail : '.'), code: 'upstream' });
+    }
     const j = await r.json();
     const text = String(j?.choices?.[0]?.message?.content || '');
     return json(200, { text });
