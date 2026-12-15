@@ -569,7 +569,7 @@ function atOf(d){ return `${localIso(d)}T${String(d.getHours()).padStart(2,'0')}
 function defaultAt(){ const d = new Date(); d.setHours(17,0,0,0); if (d - Date.now() < 30*60000) d.setDate(d.getDate()+1); return atOf(d); }
 function atLabel(at){ const d = new Date(at); return isNaN(d) ? '' : `${fullDate(localIso(d))}, ${at.slice(11,16)}`; }
 function postTime(p){ if (p.at){ const d = new Date(p.at); if (!isNaN(d)) return d; } return parseWhen(p.when); }
-function save(){ lsSet(KDATA, JSON.stringify(S)); }
+function save(){ lsSet(KDATA, JSON.stringify(S)); calSoon(); }
 
 /* Items for one day as seen through a lens. Other spaces show as Busy unless shared in detail. */
 /* Repeating events: daily, or weekly on chosen weekdays (0 = Monday ... 6 = Sunday) */
@@ -1424,16 +1424,44 @@ function postsView(){
   ${cards || empty('posts', L==='work' ? `${nm('work')} has no posts. Choose All or Personal or Business.` : 'No posts here yet. Ask SmartDesk to draft one.', 'Ask SmartDesk', 'open-ask')}`;
 }
 
-/* Calendar file (.ics): blocks and appointments, with reminders as alarms. Times are local, so the phone's calendar uses its own time zone. */
+/* Calendar file (.ics): blocks, appointments and dated to-dos, with reminders as alarms. Times are local, so the phone's calendar uses its own time zone. */
 function icsEscape(v){ return String(v||'').replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n'); }
 function icsStamp(day, time){ return day.replace(/-/g,'') + 'T' + time.replace(':','') + '00'; }
 function exportableEvents(){
   return S.events.filter(e => isOn(e.space) && isIso(e.day) && TIME_OK.test(e.time) && (e.day >= TODAY || (e.rep && (!e.until || e.until >= TODAY)))).sort((a,b) => (a.day+a.time) < (b.day+b.time) ? -1 : 1);
 }
+/* Open to-dos and list items with a date from today on. Monthly to-dos carry their current due date (ticking one done moves it to next month). */
+function exportableTodos(){
+  const out = [];
+  S.todos.forEach(t => { if (isOn(t.space) && !t.done && isIso(t.day) && t.day >= TODAY) out.push({uid:'todo-' + t.id, text:t.text, space:t.space, day:t.day, time: TIME_OK.test(t.time||'') ? t.time : '', remind:t.remind, lead:+t.lead || 0}); });
+  S.checklists.forEach(l => { if (isOn(l.space)) l.items.forEach((it,i) => { if (!it.d && isIso(it.day) && it.day >= TODAY) out.push({uid:'item-' + l.id + '-' + i, text:it.t, space:l.space, day:it.day, time: TIME_OK.test(it.time||'') ? it.time : '', remind:it.remind, lead:0}); }); });
+  return out;
+}
+const ALL_DAY_ALERT_H = 8; /* date-only to-dos alert at 8:00 that morning */
+function todoIcs(t, now){
+  const alarm = trig => ['BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:' + icsEscape('To-do: ' + t.text),'TRIGGER:' + trig,'END:VALARM'];
+  const L = ['BEGIN:VEVENT','UID:' + t.uid + '@smartdesk','DTSTAMP:' + now];
+  const alarms = [];
+  if (t.time){
+    L.push('DTSTART:' + icsStamp(t.day, t.time), 'DURATION:PT15M');
+    const mins = remArr(t.remind).map(Number).filter(m => m >= 0);
+    (mins.length ? mins : [0]).forEach(m => alarms.push(m ? '-PT' + m + 'M' : 'PT0M'));
+    if (t.lead && !mins.includes(0)) alarms.push('PT0M');
+    for (let k = 1; k <= t.lead; k++) alarms.push('-P' + k + 'D');
+  } else {
+    L.push('DTSTART;VALUE=DATE:' + t.day.replace(/-/g,''), 'DTEND;VALUE=DATE:' + addDays(t.day, 1).replace(/-/g,''), 'TRANSP:TRANSPARENT');
+    alarms.push('PT' + ALL_DAY_ALERT_H + 'H');
+    for (let k = 1; k <= t.lead; k++) alarms.push('-PT' + (k * 24 - ALL_DAY_ALERT_H) + 'H');
+  }
+  L.push('SUMMARY:' + icsEscape('To-do: ' + t.text), 'CATEGORIES:' + icsEscape(nm(t.space)));
+  [...new Set(alarms)].forEach(a => L.push(...alarm(a)));
+  L.push('END:VEVENT');
+  return L;
+}
 function firstOn(e){ for (let d = TODAY, i = 0; i < 400; i++, d = addDays(d, 1)){ if (occursOn(e, d)) return d; } return TODAY; }
 function buildIcs(){
   const now = new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
-  const lines = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SmartDesk//EN','CALSCALE:GREGORIAN','X-WR-CALNAME:SmartDesk'];
+  const lines = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SmartDesk//EN','CALSCALE:GREGORIAN','X-WR-CALNAME:SmartDesk','REFRESH-INTERVAL;VALUE=DURATION:PT15M','X-PUBLISHED-TTL:PT15M'];
   exportableEvents().forEach(e => {
     const sd = e.rep && e.day < TODAY ? firstOn(e) : e.day;
     lines.push('BEGIN:VEVENT','UID:' + e.id + '@smartdesk','DTSTAMP:' + now, 'DTSTART:' + icsStamp(sd, e.time));
@@ -1443,8 +1471,45 @@ function buildIcs(){
     remArr(e.remind).forEach(m => lines.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:' + icsEscape(e.title), 'TRIGGER:-PT' + m + 'M','END:VALARM'));
     lines.push('END:VEVENT');
   });
+  exportableTodos().forEach(t => lines.push(...todoIcs(t, now)));
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
+}
+
+/* ---------- Phone calendar subscription: a private link the phone's calendar refreshes by itself ---------- */
+var KCAL = 'smartdesk-calfeed', CAL_API = '/api/cal', calTimer = null, calLast = '';
+var CALF = (() => { try { return JSON.parse(lsGet(KCAL) || 'null'); } catch(e){ return null; } })();
+function calOk(){ return location.protocol === 'https:' && !/claude\.ai|claudeusercontent/.test(location.hostname); }
+function rid(){ const b = crypto.getRandomValues(new Uint8Array(24)); return btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function calLink(){ return location.origin + '/cal/' + CALF.id + '.ics'; }
+function calSaveLocal(){ lsSet(KCAL, CALF ? JSON.stringify(CALF) : ''); }
+async function calPush(force){
+  if (!CALF || !calOk()) return false;
+  const ics = buildIcs(), same = ics.replace(/DTSTAMP:\S+/g,'');
+  if (!force && same === calLast) return true;
+  try {
+    const r = await fetch(CAL_API, {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({id:CALF.id, key:CALF.key, ics})});
+    if (!r.ok) return false;
+    calLast = same; CALF.at = Date.now(); calSaveLocal(); return true;
+  } catch(e){ return false; }
+}
+function calSoon(){ if (!CALF) return; clearTimeout(calTimer); calTimer = setTimeout(() => calPush(), 2000); }
+async function calRemove(f){
+  try { const r = await fetch(CAL_API, {method:'DELETE', headers:{'content-type':'application/json'}, body: JSON.stringify({id:f.id, key:f.key})}); return r.ok; } catch(e){ return false; }
+}
+function phoneCalCard(){
+  const file = `<button class="btn soft block press" style="margin-top:10px" data-act="export-ics">${I('link',18)} Download a calendar file instead</button>`;
+  if (!calOk()) return `<div class="card"><h3>Calendar file</h3><p class="muted" style="margin:6px 0 12px">Download your blocks, appointments and dated to-dos as a calendar file. Open it on your phone to add them to your calendar, with their reminders. Make a new file after you change plans.</p>
+    <button class="btn soft block press" data-act="export-ics">${I('link',18)} Export to calendar</button></div>`;
+  if (!CALF) return `<div class="card"><h3>Phone calendar</h3><p class="muted" style="margin:6px 0 12px">Show your blocks, appointments and dated to-dos in your phone's calendar, with their real titles and reminders. It keeps itself up to date, so there is nothing to download again. To do this, a copy of those items (not posts or undated to-dos) is kept on this site under a private link.</p>
+    <button class="btn block press" data-act="cal-on">${I('link',18)} Add to phone calendar</button>${file}</div>`;
+  const when = CALF.at ? new Date(CALF.at).toLocaleString([], {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : 'not yet';
+  return `<div class="card"><h3>Phone calendar</h3><p class="muted" style="margin:6px 0 12px">On. Last updated ${esc(when)}. Changes reach an iPhone within about an hour; Google Calendar can take several hours.</p>
+    <a class="btn block press" style="text-decoration:none" href="${esc(calLink().replace(/^https:/,'webcal:'))}">${I('link',18)} Subscribe on this iPhone</a>
+    <p class="muted" style="margin:8px 0 12px;font-size:13px">In the prompt, tap Subscribe. To get alerts, switch off "Remove Alerts" there.</p>
+    <button class="btn soft block press" data-act="cal-copy">Copy link for Google Calendar</button>
+    <p class="muted" style="margin:8px 0 12px;font-size:13px">Open calendar.google.com in a browser, then Other calendars → + → From URL, and paste the link. Google does not send alerts for these calendars.</p>
+    <div style="display:flex;gap:8px"><button class="btn soft press" style="flex:1" data-act="cal-reset">Reset link</button><button class="btn soft press" style="flex:1" data-act="cal-off">Stop sharing</button></div>${file}</div>`;
 }
 var secOpen = {};
 function secRow(k, title, sub){ return `<button class="card press" data-act="sec-toggle" data-k="${k}" style="width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center;cursor:pointer"><span><b>${title}</b><br><span class="muted">${sub}</span></span><span aria-hidden="true">${secOpen[k] ? '▴' : '▾'}</span></button>`; }
@@ -1458,7 +1523,7 @@ function settings(){
     : `<p class="muted" style="margin:6px 0 12px">Bring your existing calendar into SmartDesk.</p><button class="btn block press" data-act="sheet-sync">${I('link',18)} Connect calendar</button>`;
   return `<h1>Settings</h1>
   <div class="card" style="margin-top:14px"><h3>Signed in as ${esc(user ? user.name : 'guest')}</h3>
-    <p class="muted" style="margin:6px 0 10px">Your data is saved on this device only.</p>
+    <p class="muted" style="margin:6px 0 10px">${CALF ? 'Your data is saved on this device. Your calendar items and dated to-dos are also copied to your private phone-calendar link.' : 'Your data is saved on this device only.'}</p>
     <button class="btn soft block press" data-act="signout">Sign out</button></div>
   <div class="card"><h3>How to use SmartDesk</h3><p class="muted" style="margin:6px 0 12px">A short guide, with examples you can try.</p><button class="btn soft block press" data-act="open-guide">Open guide</button></div>
   ${secRow('spaces','Your spaces', active().map(nm).join(' · '))}
@@ -1468,8 +1533,7 @@ function settings(){
   ${remindCard()}${secRow('bin','Recently deleted', (S.trash||[]).length + ' deleted')}${secOpen.bin ? binCard() : ''}
   ${secRow('social','Social accounts (Buffer)', BUF.channels.filter(usable).length + ' connected')}
   ${secOpen.social ? socialCard() : ''}
-  <div class="card"><h3>Calendar file</h3><p class="muted" style="margin:6px 0 12px">Download your blocks and appointments as a calendar file. Open it on your phone to add them to your calendar, with their reminders. Make a new file after you change plans.</p>
-    <button class="btn soft block press" data-act="export-ics">${I('link',18)} Export to calendar</button></div>
+  ${phoneCalCard()}
   <p class="muted" style="text-align:center">SmartDesk</p>`;
 }
 
@@ -2118,8 +2182,37 @@ async function act(name, ds){
     case 'posted': { const p = S.posts.find(x=>x.id===ds.id); if (p){ p.status='Posted'; p.when='Marked as posted'; save(); render(); toast('Marked as posted'); } return; }
     case 'del-post': { const p = S.posts.find(x=>x.id===ds.id); if (!p) return; const id = bin('post', p, (p.caption||'Post').slice(0,40)); S.posts = S.posts.filter(x=>x.id!==ds.id); save(); render(); return toastUndo('Post deleted', id); }
     case 'cal': S.sync.cals[+ds.i].on = !S.sync.cals[+ds.i].on; save(); return render();
+    case 'cal-on': {
+      if (CALF) return;
+      CALF = {id: rid(), key: rid()};
+      toast('Setting up your phone calendar…');
+      if (!(await calPush(true))){ CALF = null; calSaveLocal(); render(); return toast('Could not set up the phone calendar. Check your connection and try again.'); }
+      calSaveLocal(); render();
+      return toast('Phone calendar is on. Now subscribe on your phone.', 5000);
+    }
+    case 'cal-copy': {
+      if (!CALF) return;
+      try { await navigator.clipboard.writeText(calLink()); return toast('Link copied. Keep it private.'); }
+      catch(e){ prompt('Copy this link. Keep it private.', calLink()); return; }
+    }
+    case 'cal-reset': {
+      if (!CALF) return;
+      if (!confirm('Make a new private link?\n\nThe old link stops working at once. Remove the old SmartDesk calendar from your phone, then subscribe again with the new link.')) return;
+      const old = CALF;
+      CALF = {id: rid(), key: rid()};
+      if (!(await calPush(true))){ CALF = old; return toast('Could not make a new link. Check your connection and try again.'); }
+      calSaveLocal(); await calRemove(old); render();
+      return toast('New link made. Subscribe again on your phone.', 5000);
+    }
+    case 'cal-off': {
+      if (!CALF) return;
+      if (!confirm('Stop sharing your calendar?\n\nThe link stops working and the copy on this site is deleted. Then remove the SmartDesk calendar from your phone.')) return;
+      if (!(await calRemove(CALF))) return toast('Could not stop sharing. Check your connection and try again.');
+      CALF = null; calSaveLocal(); render();
+      return toast('Phone calendar sharing is off.');
+    }
     case 'export-ics': {
-      const n = exportableEvents().length;
+      const n = exportableEvents().length + exportableTodos().length;
       if (!n) return toast('Nothing to export yet');
       const ics = buildIcs();
       /* In the Claude viewer the file is offered through the downloads capability; a plain link does nothing there */
@@ -2367,6 +2460,7 @@ if ('serviceWorker' in navigator && location.protocol==='https:' && !/claude\.ai
 bufReturn();
 render();
 if (location.protocol === 'https:') bufStatus();
+if (CALF) calPush(); /* refresh the phone feed on open (past items drop off, repeats roll forward) */
 
 setInterval(checkReminders, 30000);
 checkReminders();

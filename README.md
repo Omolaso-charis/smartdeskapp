@@ -49,7 +49,7 @@ The app must be served over **HTTPS** for installing and offline use to work.
 
 ## Notes
 
-- All data is saved on the device only. Clearing the site's data in the browser removes it.
+- All data is saved on the device only, except calendar items when the phone calendar is switched on (below). Clearing the site's data in the browser removes it.
 - The assistant uses live AI when `GROQ_API_KEY` is set on Netlify (see below). Without it, or with no connection, it uses its built-in rules (marked "Offline mode").
 
 ## Posting through Buffer
@@ -81,3 +81,15 @@ The chat assistant calls an AI model on Groq through a Netlify Function (`netlif
 Optional: `GROQ_MODEL` (default `openai/gpt-oss-120b`). Groq retires models from time to time; if the assistant stops working, check console.groq.com/docs/deprecations.
 
 On the free plan, all users of the site share your daily limit (see **Limits** in the Groq console). When it runs out the assistant switches to offline mode until the limit resets; nothing is charged.
+
+## Phone calendar (subscription)
+
+Settings → **Phone calendar** → **Add to phone calendar** makes a private link that the phone's calendar subscribes to and refreshes by itself (`netlify/functions/cal.mjs`, feed at `/cal/<id>.ics`).
+
+- The app uploads its blocks and appointments (with real titles and reminders) and its open to-dos that have a date to Netlify Blobs whenever they change and each time it opens. Posts and undated to-dos are not uploaded.
+- To-dos with a time appear as 15-minute entries with their reminders as alerts (at the time if none is set). Date-only to-dos appear as all-day entries with an 8:00 alert that morning. "Days before" reminders add alerts on the earlier days. Done to-dos drop off at the next update; monthly to-dos show their current due date.
+- iPhone: **Subscribe on this iPhone**, then Subscribe. Switch off "Remove Alerts" to get alerts. iPhone refreshes about every 15 to 60 minutes.
+- Android: **Copy link for Google Calendar**, then calendar.google.com → Other calendars → + → From URL. Google refreshes every few hours and sends no alerts for these calendars.
+- One-way only: events added in the phone's calendar do not come back to SmartDesk.
+- **Reset link** makes a new link and kills the old one (subscribe again). **Stop sharing** deletes the copy on the site.
+- Anyone with the link can read the calendar, so keep it private. Netlify installs `@netlify/blobs` from `package.json`; no setup is needed.
